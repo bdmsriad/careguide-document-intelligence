@@ -1,0 +1,582 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import re
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.config import settings, update_runtime_api_keys
+from app.database import get_db
+from app.models import (
+    Document,
+    DocumentChunk,
+    ExtractedInvoice,
+    InvoiceLineItem,
+    ProcessingLog,
+    ValidationIssue,
+)
+from app.schemas import (
+    ApiKeyConfigRequest,
+    CrossVerificationResponseOut,
+    DashboardStatsOut,
+    DocumentDetailOut,
+    DocumentStatusOut,
+    DocumentSummaryOut,
+    InvoiceExtractionSchema,
+    LineItemSchema,
+    ManualCorrectionRequest,
+    ProcessingLogOut,
+    SearchResponseOut,
+    ValidationIssueOut,
+)
+from app.services.demo_generator import generate_demo_pack_files
+from app.services.document_processor import SUPPORTED_EXTENSIONS
+from app.services.search_engine import (
+    build_invoice_summary_text,
+    embed_texts,
+    search_documents,
+    serialize_document_summary,
+)
+from app.services.validator import build_cross_verification_report, validate_extracted_document
+from app.services.worker_queue import job_queue
+
+router = APIRouter(prefix="/api")
+
+
+def _sanitize_filename(name: str) -> str:
+    """Prevent path traversal and strip unsafe characters."""
+    base = Path(name or "uploaded_document").name
+    cleaned = re.sub(r"[^A-Za-z0-9._\- ()]", "_", base).strip(" .")
+    return cleaned[:200] or "document"
+
+
+def _persist_and_enqueue_bytes(
+    db: Session,
+    original_filename: str,
+    content_type: str,
+    raw_bytes: bytes,
+) -> Document:
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    if len(raw_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File '{original_filename}' exceeds {settings.max_upload_size_mb} MB upload limit.",
+        )
+
+    safe_name = _sanitize_filename(original_filename)
+    ext = Path(safe_name).suffix.lower()
+    file_type = SUPPORTED_EXTENSIONS.get(ext, ext.lstrip(".") or "unknown")
+
+    doc_id = str(uuid.uuid4())
+    stored_filename = f"{doc_id}_{safe_name}"
+    stored_path = settings.uploads_dir / stored_filename
+    stored_path.write_bytes(raw_bytes)
+
+    sha256_hash = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None
+    guessed_mime = content_type or mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+
+    doc = Document(
+        id=doc_id,
+        filename=safe_name,
+        stored_path=str(stored_path),
+        file_type=file_type,
+        mime_type=guessed_mime,
+        file_size=len(raw_bytes),
+        content_hash=sha256_hash,
+        status="QUEUED",
+        stage="QUEUED",
+        progress_pct=0.0,
+    )
+    db.add(doc)
+    db.add(
+        ProcessingLog(
+            document_id=doc_id,
+            stage="UPLOAD",
+            status="INFO",
+            message=f"Uploaded '{safe_name}' ({len(raw_bytes)} bytes, SHA256={sha256_hash[:12] if sha256_hash else 'empty'}).",
+        )
+    )
+    db.commit()
+    db.refresh(doc)
+
+    job_queue.enqueue(doc.id)
+    return doc
+
+
+@router.get("/health")
+def health_check():
+    llm_provider = (
+        f"Google Gemini ({settings.gemini_model})"
+        if settings.gemini_api_key.strip()
+        else (
+            f"Groq ({settings.groq_model})"
+            if settings.groq_api_key.strip()
+            else "Deterministic Zero-Hallucination Parser (No API Key Required)"
+        )
+    )
+    return {
+        "status": "healthy",
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "active_background_jobs": job_queue.active_count(),
+        "llm_configured": bool(settings.gemini_api_key.strip() or settings.groq_api_key.strip()),
+        "llm_provider": llm_provider,
+        "supported_formats": sorted({v.upper() for v in SUPPORTED_EXTENSIONS.values()}),
+    }
+
+
+@router.get("/stats", response_model=DashboardStatsOut)
+def get_dashboard_stats(db: Session = Depends(get_db)):
+    docs = db.query(Document).all()
+    total = len(docs)
+    completed = sum(1 for d in docs if d.status == "COMPLETED")
+    in_flight = sum(1 for d in docs if d.status in ("QUEUED", "PROCESSING"))
+    failed = sum(1 for d in docs if d.status == "FAILED")
+    needs_review = sum(1 for d in docs if d.needs_manual_review)
+    auto_verified = sum(1 for d in docs if d.status == "COMPLETED" and not d.needs_manual_review)
+    total_pages = sum(d.page_count for d in docs)
+
+    times = [d.processing_time_ms for d in docs if d.processing_time_ms is not None and d.status == "COMPLETED"]
+    avg_ms = round(sum(times) / len(times), 1) if times else 0.0
+
+    breakdown: dict[str, int] = {}
+    for d in docs:
+        ft = d.file_type.upper()
+        breakdown[ft] = breakdown.get(ft, 0) + 1
+
+    llm_provider = (
+        f"Gemini ({settings.gemini_model})"
+        if settings.gemini_api_key.strip()
+        else (f"Groq ({settings.groq_model})" if settings.groq_api_key.strip() else "Deterministic Hybrid")
+    )
+
+    return DashboardStatsOut(
+        total_documents=total,
+        completed_documents=completed,
+        queued_or_processing=in_flight,
+        failed_documents=failed,
+        needs_manual_review=needs_review,
+        auto_verified=auto_verified,
+        total_pages_processed=total_pages,
+        avg_processing_time_ms=avg_ms,
+        llm_configured=bool(settings.gemini_api_key.strip() or settings.groq_api_key.strip()),
+        llm_provider=llm_provider,
+        file_type_breakdown=breakdown,
+    )
+
+
+@router.post("/documents/upload", response_model=List[DocumentSummaryOut], status_code=202)
+async def upload_documents(
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    """Task 4: Multi-file non-blocking upload returning 202 Accepted while OCR & AI run in background workers."""
+    if not files:
+        raise HTTPException(status_code=400, detail="No files provided.")
+
+    created: List[DocumentSummaryOut] = []
+    for f in files:
+        raw_bytes = await f.read()
+        doc = _persist_and_enqueue_bytes(
+            db=db,
+            original_filename=f.filename or "upload.bin",
+            content_type=f.content_type or "application/octet-stream",
+            raw_bytes=raw_bytes,
+        )
+        created.append(serialize_document_summary(doc))
+    return created
+
+
+@router.post("/documents/demo-pack", response_model=List[DocumentSummaryOut], status_code=202)
+def load_sample_demo_pack(db: Session = Depends(get_db)):
+    """Enqueue a curated 5-file multi-format sample pack showcasing OCR, Excel, Cross-Verification & Validation."""
+    demo_files = generate_demo_pack_files()
+    created: List[DocumentSummaryOut] = []
+    for fname, mime, payload in demo_files:
+        doc = _persist_and_enqueue_bytes(db=db, original_filename=fname, content_type=mime, raw_bytes=payload)
+        created.append(serialize_document_summary(doc))
+    return created
+
+
+@router.get("/documents", response_model=List[DocumentSummaryOut])
+def list_documents(
+    status: Optional[str] = Query(default=None),
+    needs_manual_review: Optional[bool] = Query(default=None),
+    file_type: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Document)
+    if status:
+        q = q.filter(Document.status == status.upper())
+    if needs_manual_review is not None:
+        q = q.filter(Document.needs_manual_review == needs_manual_review)
+    if file_type:
+        q = q.filter(Document.file_type == file_type.lower())
+
+    docs = q.order_by(Document.created_at.desc()).offset(offset).limit(limit).all()
+    return [serialize_document_summary(d) for d in docs]
+
+
+@router.get("/documents/search", response_model=SearchResponseOut)
+def search_documents_endpoint(
+    q: str = Query(default="", description="Search query (keywords or natural language semantic concept)"),
+    mode: str = Query(default="hybrid", pattern="^(hybrid|semantic|keyword)$"),
+    status: Optional[str] = Query(default=None),
+    needs_manual_review: Optional[bool] = Query(default=None),
+    file_type: Optional[str] = Query(default=None),
+    currency: Optional[str] = Query(default=None),
+    supplier: Optional[str] = Query(default=None),
+    customer: Optional[str] = Query(default=None),
+    min_total: Optional[float] = Query(default=None),
+    max_total: Optional[float] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return search_documents(
+        db=db,
+        query=q,
+        mode=mode,
+        status=status,
+        needs_manual_review=needs_manual_review,
+        file_type=file_type,
+        currency=currency,
+        supplier=supplier,
+        customer=customer,
+        min_total=min_total,
+        max_total=max_total,
+        limit=limit,
+    )
+
+
+@router.get("/documents/cross-verification", response_model=CrossVerificationResponseOut)
+def get_cross_verification(db: Session = Depends(get_db)):
+    return build_cross_verification_report(db)
+
+
+@router.get("/documents/{document_id}/status", response_model=DocumentStatusOut)
+def get_document_status(document_id: str, db: Session = Depends(get_db)):
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return DocumentStatusOut(
+        id=doc.id,
+        filename=doc.filename,
+        status=doc.status,
+        stage=doc.stage,
+        progress_pct=doc.progress_pct,
+        page_count=doc.page_count,
+        pages_processed=doc.pages_processed,
+        needs_manual_review=doc.needs_manual_review,
+        error_code=doc.error_code,
+        error_message=doc.error_message,
+        processing_time_ms=doc.processing_time_ms,
+    )
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetailOut)
+def get_document_detail(document_id: str, db: Session = Depends(get_db)):
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    summary = serialize_document_summary(doc)
+    try:
+        meta = json.loads(doc.structured_metadata_json) if doc.structured_metadata_json else {}
+    except Exception:
+        meta = {}
+
+    return DocumentDetailOut(
+        **summary.model_dump(),
+        mime_type=doc.mime_type,
+        content_hash=doc.content_hash,
+        raw_text=doc.raw_text,
+        structured_metadata=meta,
+        validation_issues=[
+            ValidationIssueOut(
+                id=iss.id,
+                rule_code=iss.rule_code,
+                severity=iss.severity,
+                field_name=iss.field_name,
+                expected_value=iss.expected_value,
+                actual_value=iss.actual_value,
+                message=iss.message,
+                resolved=iss.resolved,
+            )
+            for iss in doc.validation_issues
+        ],
+        logs=[
+            ProcessingLogOut(
+                id=lg.id,
+                stage=lg.stage,
+                status=lg.status,
+                message=lg.message,
+                duration_ms=lg.duration_ms,
+                created_at=lg.created_at,
+            )
+            for lg in doc.logs
+        ],
+    )
+
+
+@router.get("/documents/{document_id}/file")
+def download_or_preview_file(document_id: str, db: Session = Depends(get_db)):
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    fpath = Path(doc.stored_path)
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="Stored document binary no longer exists on disk.")
+    return FileResponse(
+        path=str(fpath),
+        media_type=doc.mime_type,
+        filename=doc.filename,
+        content_disposition_type="inline",
+    )
+
+
+@router.patch("/documents/{document_id}/corrections", response_model=DocumentDetailOut)
+def submit_manual_corrections(
+    document_id: str,
+    payload: ManualCorrectionRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Task 4 & Task 6: Apply human-in-the-loop corrections, re-run financial validation rules,
+    refresh vector search summary embedding, and record an audit trail.
+    """
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    inv = doc.extracted_invoice
+    if not inv:
+        inv = ExtractedInvoice(document_id=doc.id, extraction_method="manual-entry", confidence_score=1.0)
+        db.add(inv)
+        db.flush()
+
+    changes: List[str] = []
+    scalar_fields = (
+        "invoice_number",
+        "invoice_date",
+        "supplier_name",
+        "customer_name",
+        "subtotal",
+        "tax",
+        "total",
+        "currency",
+    )
+    payload_dict = payload.model_dump(exclude_unset=True)
+    for fld in scalar_fields:
+        if fld in payload_dict:
+            old_val = getattr(inv, fld)
+            new_val = payload_dict[fld]
+            if isinstance(new_val, str):
+                new_val = new_val.strip() or None
+            if old_val != new_val:
+                changes.append(f"{fld}: '{old_val}' -> '{new_val}'")
+                setattr(inv, fld, new_val)
+
+    if payload.line_items is not None:
+        for old_li in list(inv.line_items):
+            db.delete(old_li)
+        db.flush()
+        for idx, li in enumerate(payload.line_items):
+            db.add(
+                InvoiceLineItem(
+                    invoice_id=inv.id,
+                    line_index=idx,
+                    description=li.description,
+                    quantity=li.quantity,
+                    unit_price=li.unit_price,
+                    amount=li.amount,
+                )
+            )
+        changes.append(f"line_items updated ({len(payload.line_items)} rows)")
+
+    if payload.notes is not None:
+        inv.notes = payload.notes
+
+    inv.manually_corrected = True
+    inv.corrected_by = payload.reviewer_name
+    inv.corrected_at = datetime.now(timezone.utc)
+    inv.confidence_score = 1.0
+    inv.uncertain_fields_json = json.dumps([])
+
+    # Sync extra_records_json if this spreadsheet/batch document stores matching invoice_number row
+    if inv.extra_records_json and inv.invoice_number:
+        try:
+            extra_list = json.loads(inv.extra_records_json)
+            updated_extra = False
+            for r in extra_list:
+                if str(r.get("invoice_number", "")).strip().lower() == inv.invoice_number.strip().lower():
+                    for fld in scalar_fields:
+                        val = getattr(inv, fld)
+                        if val is not None:
+                            r[fld] = val
+                    updated_extra = True
+            if updated_extra:
+                inv.extra_records_json = json.dumps(extra_list)
+        except Exception:
+            pass
+
+    db.flush()
+    db.refresh(inv)
+
+    # Re-run validation against corrected structured data
+    schema_for_val = InvoiceExtractionSchema(
+        invoice_number=inv.invoice_number,
+        invoice_date=inv.invoice_date,
+        supplier_name=inv.supplier_name,
+        customer_name=inv.customer_name,
+        subtotal=inv.subtotal,
+        tax=inv.tax,
+        total=inv.total,
+        currency=inv.currency,
+        line_items=[
+            LineItemSchema(
+                description=li.description,
+                quantity=li.quantity,
+                unit_price=li.unit_price,
+                amount=li.amount,
+            )
+            for li in inv.line_items
+        ],
+        confidence_score=1.0,
+        uncertain_fields=[],
+    )
+
+    for old_iss in list(doc.validation_issues):
+        db.delete(old_iss)
+    db.flush()
+
+    new_issues, still_has_errors = validate_extracted_document(db, doc, schema_for_val)
+    for iss in new_issues:
+        # If human explicitly approved & signed off (`mark_reviewed=True`), mark warnings resolved when no math errors remain
+        if payload.mark_reviewed and not still_has_errors:
+            iss.resolved = True
+        db.add(iss)
+
+    if doc.status == "FAILED":
+        doc.status = "COMPLETED"
+        doc.stage = "COMPLETED"
+        doc.progress_pct = 100.0
+        doc.error_code = None
+        doc.error_message = None
+
+    doc.needs_manual_review = False if (payload.mark_reviewed and not still_has_errors) else still_has_errors
+
+    # Refresh summary chunk vector embedding so corrected supplier/invoice number is immediately searchable
+    summary_text = build_invoice_summary_text(doc, inv)
+    vecs, emb_model = embed_texts([summary_text])
+    summary_chunk = (
+        db.query(DocumentChunk)
+        .filter(DocumentChunk.document_id == doc.id, DocumentChunk.chunk_index == 0)
+        .first()
+    )
+    if summary_chunk:
+        summary_chunk.chunk_text = summary_text
+        summary_chunk.embedding_json = json.dumps(vecs[0])
+        summary_chunk.embedding_model = emb_model
+    else:
+        db.add(
+            DocumentChunk(
+                document_id=doc.id,
+                chunk_index=0,
+                page_or_sheet="Structured Summary",
+                chunk_text=summary_text,
+                embedding_json=json.dumps(vecs[0]),
+                embedding_model=emb_model,
+            )
+        )
+
+    diff_summary = "; ".join(changes) if changes else "Reviewer verified fields without edits"
+    db.add(
+        ProcessingLog(
+            document_id=doc.id,
+            stage="MANUAL_CORRECTION",
+            status="MANUAL_EDIT",
+            message=f"Corrected by {payload.reviewer_name}: {diff_summary}. Remaining review flag: {doc.needs_manual_review}.",
+        )
+    )
+    db.commit()
+    return get_document_detail(document_id, db)
+
+
+@router.post("/documents/{document_id}/reprocess", response_model=DocumentStatusOut, status_code=202)
+def reprocess_document(document_id: str, db: Session = Depends(get_db)):
+    """Task 4: Re-queue a failed (or updated) job into the background worker pool."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if not Path(doc.stored_path).exists():
+        raise HTTPException(status_code=410, detail="Original uploaded file is missing on disk; please re-upload.")
+
+    doc.retry_count = (doc.retry_count or 0) + 1
+    doc.status = "QUEUED"
+    doc.stage = "QUEUED"
+    doc.progress_pct = 0.0
+    doc.error_code = None
+    doc.error_message = None
+    db.add(
+        ProcessingLog(
+            document_id=doc.id,
+            stage="REPROCESS_QUEUED",
+            status="INFO",
+            message=f"Reprocessing requested (Attempt #{doc.retry_count + 1}).",
+        )
+    )
+    db.commit()
+    db.refresh(doc)
+
+    job_queue.enqueue(doc.id)
+    return DocumentStatusOut(
+        id=doc.id,
+        filename=doc.filename,
+        status=doc.status,
+        stage=doc.stage,
+        progress_pct=doc.progress_pct,
+        page_count=doc.page_count,
+        pages_processed=doc.pages_processed,
+        needs_manual_review=doc.needs_manual_review,
+        error_code=doc.error_code,
+        error_message=doc.error_message,
+        processing_time_ms=doc.processing_time_ms,
+    )
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(document_id: str, db: Session = Depends(get_db)):
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    fpath = Path(doc.stored_path)
+    db.delete(doc)
+    db.commit()
+    if fpath.exists():
+        try:
+            fpath.unlink()
+        except OSError:
+            pass
+    return {"deleted": True, "id": document_id}
+
+
+@router.post("/settings/api-keys")
+def configure_api_keys(payload: ApiKeyConfigRequest):
+    """Save Gemini / Groq free API keys at runtime without requiring a server restart."""
+    update_runtime_api_keys(gemini_key=payload.gemini_api_key, groq_key=payload.groq_api_key)
+    return {
+        "updated": True,
+        "gemini_configured": bool(settings.gemini_api_key.strip()),
+        "groq_configured": bool(settings.groq_api_key.strip()),
+    }

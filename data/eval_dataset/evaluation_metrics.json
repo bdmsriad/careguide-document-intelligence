@@ -1,0 +1,243 @@
+{
+  "total_dataset_files": 24,
+  "valid_documents_count": 20,
+  "corrupted_documents_count": 4,
+  "overall_document_success_rate_pct": 83.33,
+  "overall_document_failure_rate_pct": 16.67,
+  "valid_document_success_rate_pct": 100.0,
+  "corrupted_file_graceful_detection_rate_pct": 100.0,
+  "macro_field_extraction_accuracy_pct": 99.38,
+  "zero_hallucination_specificity_pct": 100.0,
+  "field_level_accuracy_pct": {
+    "invoice_number": 100.0,
+    "invoice_date": 100.0,
+    "supplier_name": 100.0,
+    "customer_name": 95.0,
+    "subtotal": 100.0,
+    "tax": 100.0,
+    "total": 100.0,
+    "currency": 100.0
+  },
+  "mean_processing_time_ms": 1508.65,
+  "median_processing_time_ms": 30.6,
+  "p95_processing_time_ms": 6041.78,
+  "enterprise_1000_page_pdf_time_ms": 2465.18,
+  "per_document_results": [
+    {
+      "filename": "eval_pdf_1_digital.pdf",
+      "category": "Digital PDF",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 15.94,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_pdf_2_digital.pdf",
+      "category": "Digital PDF",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 10.95,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_pdf_3_digital.pdf",
+      "category": "Digital PDF",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 10.88,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_pdf_4_digital.pdf",
+      "category": "Digital PDF",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 11.55,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_pdf_5_1000pages.pdf",
+      "category": "1000-Page Enterprise PDF",
+      "pages_or_sheets": 1000,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 2465.18,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_1.png",
+      "category": "Clean Scanned PNG",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 4088.64,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_2.png",
+      "category": "Degraded Skewed PNG",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 3489.35,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_3.jpg",
+      "category": "Clean Scanned JPG",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 2413.81,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_4.jpg",
+      "category": "Noisy Low-Contrast JPG",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 3435.48,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_5.tiff",
+      "category": "Multi-Frame Scanned TIFF",
+      "pages_or_sheets": 2,
+      "status": "COMPLETED",
+      "field_accuracy": "7/8 (87.5%)",
+      "latency_ms": 5956.2,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_scan_6.tiff",
+      "category": "Degraded Multi-Frame TIFF",
+      "pages_or_sheets": 2,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 6041.78,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_xlsx_1.xlsx",
+      "category": "Multi-Sheet XLSX",
+      "pages_or_sheets": 2,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 37.66,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_xlsx_2.xlsx",
+      "category": "Multi-Sheet XLSX",
+      "pages_or_sheets": 2,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 28.8,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_xls_1.xls",
+      "category": "Legacy XLS",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 32.41,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_xls_2.xls",
+      "category": "Legacy XLS",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 14.03,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_csv_1.csv",
+      "category": "CSV Spreadsheet",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 9.23,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_csv_2.csv",
+      "category": "CSV Spreadsheet",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 7.74,
+      "method": "spreadsheet-structured"
+    },
+    {
+      "filename": "eval_partial_pdf.pdf",
+      "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 11.1,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_partial_png.png",
+      "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 2074.62,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_partial_receipt.pdf",
+      "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+      "pages_or_sheets": 1,
+      "status": "COMPLETED",
+      "field_accuracy": "8/8 (100.0%)",
+      "latency_ms": 17.73,
+      "method": "deterministic-layout-parser"
+    },
+    {
+      "filename": "eval_corrupt_1.pdf",
+      "category": "Corrupted / Malformed File",
+      "pages_or_sheets": 0,
+      "status": "FAILED (CORRUPTED_FILE)",
+      "field_accuracy": "Graceful Reject",
+      "latency_ms": 2.41,
+      "method": "validator-gate"
+    },
+    {
+      "filename": "eval_corrupt_2.png",
+      "category": "Corrupted / Malformed File",
+      "pages_or_sheets": 0,
+      "status": "FAILED (CORRUPTED_FILE)",
+      "field_accuracy": "Graceful Reject",
+      "latency_ms": 2.49,
+      "method": "validator-gate"
+    },
+    {
+      "filename": "eval_corrupt_3.xlsx",
+      "category": "Corrupted / Malformed File",
+      "pages_or_sheets": 0,
+      "status": "FAILED (CORRUPTED_FILE)",
+      "field_accuracy": "Graceful Reject",
+      "latency_ms": 1.5,
+      "method": "validator-gate"
+    },
+    {
+      "filename": "eval_corrupt_4_empty.csv",
+      "category": "Corrupted / Malformed File",
+      "pages_or_sheets": 0,
+      "status": "FAILED (EMPTY_FILE)",
+      "field_accuracy": "Graceful Reject",
+      "latency_ms": 0.19,
+      "method": "validator-gate"
+    }
+  ]
+}

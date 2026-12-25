@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
+
+class LineItemSchema(BaseModel):
+    description: Optional[str] = None
+    quantity: Optional[float] = None
+    unit_price: Optional[float] = None
+    amount: Optional[float] = None
+
+
+class InvoiceExtractionSchema(BaseModel):
+    invoice_number: Optional[str] = Field(
+        default=None, description="Exact invoice or receipt identifier if explicitly present; null otherwise."
+    )
+    invoice_date: Optional[str] = Field(
+        default=None, description="Invoice date normalized to YYYY-MM-DD if unambiguous, else raw date or null."
+    )
+    supplier_name: Optional[str] = Field(
+        default=None, description="Vendor, issuer, or supplier organization name; null if absent."
+    )
+    customer_name: Optional[str] = Field(
+        default=None, description="Bill-to customer or client organization/person name; null if absent."
+    )
+    subtotal: Optional[float] = Field(
+        default=None, description="Pre-tax subtotal numeric value; null if not stated."
+    )
+    tax: Optional[float] = Field(
+        default=None, description="Total tax/VAT numeric value; null if not stated."
+    )
+    total: Optional[float] = Field(
+        default=None, description="Final total amount due/paid numeric value; null if not stated."
+    )
+    currency: Optional[str] = Field(
+        default=None, description="ISO currency code such as USD, EUR, BDT, GBP; null if uncertain."
+    )
+    line_items: List[LineItemSchema] = Field(default_factory=list)
+    confidence_score: float = Field(default=0.85, ge=0.0, le=1.0)
+    uncertain_fields: List[str] = Field(default_factory=list)
+    notes: Optional[str] = None
+
+
+class ValidationIssueOut(BaseModel):
+    id: str
+    rule_code: str
+    severity: str
+    field_name: Optional[str] = None
+    expected_value: Optional[str] = None
+    actual_value: Optional[str] = None
+    message: str
+    resolved: bool
+
+
+class ProcessingLogOut(BaseModel):
+    id: str
+    stage: str
+    status: str
+    message: str
+    duration_ms: Optional[float] = None
+    created_at: datetime
+
+
+class ExtractedInvoiceOut(BaseModel):
+    invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    supplier_name: Optional[str] = None
+    customer_name: Optional[str] = None
+    subtotal: Optional[float] = None
+    tax: Optional[float] = None
+    total: Optional[float] = None
+    currency: Optional[str] = None
+    line_items: List[LineItemSchema] = Field(default_factory=list)
+    confidence_score: float = 0.0
+    extraction_method: str = "hybrid"
+    uncertain_fields: List[str] = Field(default_factory=list)
+    extra_records: List[Dict[str, Any]] = Field(default_factory=list)
+    notes: Optional[str] = None
+    manually_corrected: bool = False
+    corrected_by: Optional[str] = None
+    corrected_at: Optional[datetime] = None
+
+
+class DocumentSummaryOut(BaseModel):
+    id: str
+    filename: str
+    file_type: str
+    file_size: int
+    page_count: int
+    pages_processed: int
+    status: str
+    stage: str
+    progress_pct: float
+    extraction_mode: Optional[str] = None
+    ocr_confidence: Optional[float] = None
+    image_quality_score: Optional[float] = None
+    needs_manual_review: bool
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    retry_count: int
+    processing_time_ms: Optional[float] = None
+    created_at: datetime
+    updated_at: datetime
+    invoice: Optional[ExtractedInvoiceOut] = None
+    issue_count: int = 0
+    error_issue_count: int = 0
+
+
+class DocumentDetailOut(DocumentSummaryOut):
+    mime_type: str
+    content_hash: Optional[str] = None
+    raw_text: Optional[str] = None
+    structured_metadata: Dict[str, Any] = Field(default_factory=dict)
+    validation_issues: List[ValidationIssueOut] = Field(default_factory=list)
+    logs: List[ProcessingLogOut] = Field(default_factory=list)
+
+
+class DocumentStatusOut(BaseModel):
+    id: str
+    filename: str
+    status: str
+    stage: str
+    progress_pct: float
+    page_count: int
+    pages_processed: int
+    needs_manual_review: bool
+    error_code: Optional[str] = None
+    error_message: Optional[str] = None
+    processing_time_ms: Optional[float] = None
+
+
+class ManualCorrectionRequest(BaseModel):
+    invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    supplier_name: Optional[str] = None
+    customer_name: Optional[str] = None
+    subtotal: Optional[float] = None
+    tax: Optional[float] = None
+    total: Optional[float] = None
+    currency: Optional[str] = None
+    line_items: Optional[List[LineItemSchema]] = None
+    mark_reviewed: bool = True
+    reviewer_name: str = "Human Reviewer"
+    notes: Optional[str] = None
+
+
+class SearchHitOut(BaseModel):
+    document: DocumentSummaryOut
+    score: float
+    keyword_score: float = 0.0
+    semantic_score: float = 0.0
+    matched_snippet: Optional[str] = None
+    matched_section: Optional[str] = None
+
+
+class SearchResponseOut(BaseModel):
+    query: str
+    mode: str
+    total: int
+    embedding_backend: str
+    results: List[SearchHitOut]
+
+
+class CrossVerificationItemOut(BaseModel):
+    invoice_number: str
+    status: str  # MATCHED, DISCREPANCY, MISSING_COUNTERPART
+    pdf_documents: List[Dict[str, Any]] = Field(default_factory=list)
+    spreadsheet_records: List[Dict[str, Any]] = Field(default_factory=list)
+    discrepancies: List[str] = Field(default_factory=list)
+
+
+class CrossVerificationResponseOut(BaseModel):
+    total_unique_invoices: int
+    matched_count: int
+    discrepancy_count: int
+    single_source_count: int
+    items: List[CrossVerificationItemOut]
+
+
+class DashboardStatsOut(BaseModel):
+    total_documents: int
+    completed_documents: int
+    queued_or_processing: int
+    failed_documents: int
+    needs_manual_review: int
+    auto_verified: int
+    total_pages_processed: int
+    avg_processing_time_ms: float
+    llm_configured: bool
+    llm_provider: str
+    file_type_breakdown: Dict[str, int]
+
+
+class ApiKeyConfigRequest(BaseModel):
+    gemini_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = None

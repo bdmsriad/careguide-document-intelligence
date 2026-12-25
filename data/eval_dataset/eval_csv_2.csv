@@ -1,0 +1,2 @@
+Invoice Number,Invoice Date,Supplier Name,Customer Name,Description,Quantity,Unit Price,Subtotal,Tax,Total,Currency
+INV-CSV-502,2026-12-17,SecureCloud Hosting,Care Guide DevOps,Dedicated Database Cluster,1,450.0,450.0,36.0,486.0,USD

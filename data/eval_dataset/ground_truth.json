@@ -1,0 +1,326 @@
+[
+  {
+    "filename": "eval_pdf_1_digital.pdf",
+    "category": "Digital PDF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-1001",
+      "invoice_date": "2026-12-01",
+      "supplier_name": "MedEquip Clinical Supplies",
+      "customer_name": "Cottage Home Care Services",
+      "subtotal": 400.0,
+      "tax": 32.0,
+      "total": 432.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_pdf_2_digital.pdf",
+    "category": "Digital PDF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-1002",
+      "invoice_date": "2026-12-02",
+      "supplier_name": "CloudScale Healthcare SaaS",
+      "customer_name": "Care Guide Operations",
+      "subtotal": 575.5,
+      "tax": 46.04,
+      "total": 621.54,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_pdf_3_digital.pdf",
+    "category": "Digital PDF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-1003",
+      "invoice_date": "2026-12-03",
+      "supplier_name": "Brooklyn Medical Staffing",
+      "customer_name": "Social Adult Day Care",
+      "subtotal": 751.0,
+      "tax": 60.08,
+      "total": 811.08,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_pdf_4_digital.pdf",
+    "category": "Digital PDF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-1004",
+      "invoice_date": "2026-12-04",
+      "supplier_name": "Metro Office Furnishings",
+      "customer_name": "Brooklyn HHA Training Institute",
+      "subtotal": 926.5,
+      "tax": 74.12,
+      "total": 1000.62,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_pdf_5_1000pages.pdf",
+    "category": "1000-Page Enterprise PDF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-1005",
+      "invoice_date": "2026-12-05",
+      "supplier_name": "Apex Diagnostic Labs",
+      "customer_name": "Northeast Home Health Agency",
+      "subtotal": 1102.0,
+      "tax": 88.16,
+      "total": 1190.16,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_1.png",
+    "category": "Clean Scanned PNG",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-201",
+      "invoice_date": "2026-12-10",
+      "supplier_name": "MedEquip Clinical Supplies",
+      "customer_name": "Cottage Home Care Services",
+      "subtotal": 320.0,
+      "tax": 16.0,
+      "total": 336.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_2.png",
+    "category": "Degraded Skewed PNG",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-202",
+      "invoice_date": "2026-12-11",
+      "supplier_name": "CloudScale Healthcare SaaS",
+      "customer_name": "Care Guide Operations",
+      "subtotal": 430.0,
+      "tax": 21.5,
+      "total": 451.5,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_3.jpg",
+    "category": "Clean Scanned JPG",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-203",
+      "invoice_date": "2026-12-12",
+      "supplier_name": "Brooklyn Medical Staffing",
+      "customer_name": "Social Adult Day Care",
+      "subtotal": 540.0,
+      "tax": 27.0,
+      "total": 567.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_4.jpg",
+    "category": "Noisy Low-Contrast JPG",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-204",
+      "invoice_date": "2026-12-13",
+      "supplier_name": "Metro Office Furnishings",
+      "customer_name": "Brooklyn HHA Training Institute",
+      "subtotal": 650.0,
+      "tax": 32.5,
+      "total": 682.5,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_5.tiff",
+    "category": "Multi-Frame Scanned TIFF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-205",
+      "invoice_date": "2026-12-14",
+      "supplier_name": "Apex Diagnostic Labs",
+      "customer_name": "Northeast Home Health Agency",
+      "subtotal": 760.0,
+      "tax": 38.0,
+      "total": 798.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_scan_6.tiff",
+    "category": "Degraded Multi-Frame TIFF",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-OCR-206",
+      "invoice_date": "2026-12-15",
+      "supplier_name": "MedEquip Clinical Supplies",
+      "customer_name": "Cottage Home Care Services",
+      "subtotal": 870.0,
+      "tax": 43.5,
+      "total": 913.5,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_xlsx_1.xlsx",
+    "category": "Multi-Sheet XLSX",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-XLSX-301",
+      "invoice_date": "2026-12-15",
+      "supplier_name": "Healthcare Logistics Corp",
+      "customer_name": "Care Guide BPO",
+      "subtotal": 750.0,
+      "tax": 60.0,
+      "total": 810.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_xlsx_2.xlsx",
+    "category": "Multi-Sheet XLSX",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-XLSX-302",
+      "invoice_date": "2026-12-15",
+      "supplier_name": "Healthcare Logistics Corp",
+      "customer_name": "Care Guide BPO",
+      "subtotal": 750.0,
+      "tax": 60.0,
+      "total": 810.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_xls_1.xls",
+    "category": "Legacy XLS",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-XLS-401",
+      "invoice_date": "2026-12-16",
+      "supplier_name": "Regional Rehab Clinic",
+      "customer_name": "Cottage Home Care",
+      "subtotal": 600.0,
+      "tax": 0.0,
+      "total": 600.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_xls_2.xls",
+    "category": "Legacy XLS",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-XLS-402",
+      "invoice_date": "2026-12-16",
+      "supplier_name": "Regional Rehab Clinic",
+      "customer_name": "Cottage Home Care",
+      "subtotal": 600.0,
+      "tax": 0.0,
+      "total": 600.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_csv_1.csv",
+    "category": "CSV Spreadsheet",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-CSV-501",
+      "invoice_date": "2026-12-17",
+      "supplier_name": "SecureCloud Hosting",
+      "customer_name": "Care Guide DevOps",
+      "subtotal": 450.0,
+      "tax": 36.0,
+      "total": 486.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_csv_2.csv",
+    "category": "CSV Spreadsheet",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-CSV-502",
+      "invoice_date": "2026-12-17",
+      "supplier_name": "SecureCloud Hosting",
+      "customer_name": "Care Guide DevOps",
+      "subtotal": 450.0,
+      "tax": 36.0,
+      "total": 486.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_partial_pdf.pdf",
+    "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": null,
+      "invoice_date": "2026-12-19",
+      "supplier_name": "QuickSupply Depot",
+      "customer_name": null,
+      "subtotal": 120.0,
+      "tax": null,
+      "total": 120.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_partial_png.png",
+    "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": "INV-PART-02",
+      "invoice_date": "2026-12-19",
+      "supplier_name": "QuickSupply Depot",
+      "customer_name": null,
+      "subtotal": null,
+      "tax": null,
+      "total": 245.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_partial_receipt.pdf",
+    "category": "Missing-Field Receipt (Zero-Hallucination Test)",
+    "expect_failure": false,
+    "ground_truth": {
+      "invoice_number": null,
+      "invoice_date": "2026-12-19",
+      "supplier_name": "QuickSupply Depot",
+      "customer_name": "Cottage Day Care",
+      "subtotal": 88.0,
+      "tax": 7.04,
+      "total": 95.04,
+      "currency": "USD"
+    }
+  },
+  {
+    "filename": "eval_corrupt_1.pdf",
+    "category": "Corrupted / Malformed File",
+    "expect_failure": true,
+    "ground_truth": null
+  },
+  {
+    "filename": "eval_corrupt_2.png",
+    "category": "Corrupted / Malformed File",
+    "expect_failure": true,
+    "ground_truth": null
+  },
+  {
+    "filename": "eval_corrupt_3.xlsx",
+    "category": "Corrupted / Malformed File",
+    "expect_failure": true,
+    "ground_truth": null
+  },
+  {
+    "filename": "eval_corrupt_4_empty.csv",
+    "category": "Corrupted / Malformed File",
+    "expect_failure": true,
+    "ground_truth": null
+  }
+]

@@ -1,0 +1,277 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+
+export interface LineItem {
+  description: string | null;
+  quantity: number | null;
+  unit_price: number | null;
+  amount: number | null;
+}
+
+export interface ExtractedInvoice {
+  invoice_number: string | null;
+  invoice_date: string | null;
+  supplier_name: string | null;
+  customer_name: string | null;
+  subtotal: number | null;
+  tax: number | null;
+  total: number | null;
+  currency: string | null;
+  line_items: LineItem[];
+  confidence_score: number;
+  extraction_method: string;
+  uncertain_fields: string[];
+  extra_records: Record<string, unknown>[];
+  notes: string | null;
+  manually_corrected: boolean;
+  corrected_by: string | null;
+  corrected_at: string | null;
+}
+
+export interface ValidationIssue {
+  id: string;
+  rule_code: string;
+  severity: "ERROR" | "WARNING" | "INFO";
+  field_name: string | null;
+  expected_value: string | null;
+  actual_value: string | null;
+  message: string;
+  resolved: boolean;
+}
+
+export interface ProcessingLog {
+  id: string;
+  stage: string;
+  status: string;
+  message: string;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface DocumentSummary {
+  id: string;
+  filename: string;
+  file_type: string;
+  file_size: number;
+  page_count: number;
+  pages_processed: number;
+  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  stage: string;
+  progress_pct: number;
+  extraction_mode: string | null;
+  ocr_confidence: number | null;
+  image_quality_score: number | null;
+  needs_manual_review: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  retry_count: number;
+  processing_time_ms: number | null;
+  created_at: string;
+  updated_at: string;
+  invoice: ExtractedInvoice | null;
+  issue_count: number;
+  error_issue_count: number;
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  mime_type: string;
+  content_hash: string | null;
+  raw_text: string | null;
+  structured_metadata: Record<string, unknown>;
+  validation_issues: ValidationIssue[];
+  logs: ProcessingLog[];
+}
+
+export interface DashboardStats {
+  total_documents: number;
+  completed_documents: number;
+  queued_or_processing: number;
+  failed_documents: number;
+  needs_manual_review: number;
+  auto_verified: number;
+  total_pages_processed: number;
+  avg_processing_time_ms: number;
+  llm_configured: boolean;
+  llm_provider: string;
+  file_type_breakdown: Record<string, number>;
+}
+
+export interface SearchHit {
+  document: DocumentSummary;
+  score: number;
+  keyword_score: number;
+  semantic_score: number;
+  matched_snippet: string | null;
+  matched_section: string | null;
+}
+
+export interface SearchResponse {
+  query: string;
+  mode: string;
+  total: number;
+  embedding_backend: string;
+  results: SearchHit[];
+}
+
+export interface CrossVerificationItem {
+  invoice_number: string;
+  status: "MATCHED" | "DISCREPANCY" | "SINGLE_SOURCE";
+  pdf_documents: Record<string, unknown>[];
+  spreadsheet_records: Record<string, unknown>[];
+  discrepancies: string[];
+}
+
+export interface CrossVerificationResponse {
+  total_unique_invoices: number;
+  matched_count: number;
+  discrepancy_count: number;
+  single_source_count: number;
+  items: CrossVerificationItem[];
+}
+
+export async function fetchStats(): Promise<DashboardStats> {
+  const res = await fetch(`${API_BASE}/api/stats`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch stats");
+  return res.json();
+}
+
+export async function fetchDocuments(params?: {
+  status?: string;
+  needs_manual_review?: boolean;
+  file_type?: string;
+}): Promise<DocumentSummary[]> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.needs_manual_review !== undefined)
+    qs.set("needs_manual_review", String(params.needs_manual_review));
+  if (params?.file_type) qs.set("file_type", params.file_type);
+  const res = await fetch(`${API_BASE}/api/documents?${qs.toString()}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to load documents");
+  return res.json();
+}
+
+export async function uploadDocuments(files: File[]): Promise<DocumentSummary[]> {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  const res = await fetch(`${API_BASE}/api/documents/upload`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Upload failed");
+  }
+  return res.json();
+}
+
+export async function loadDemoPack(): Promise<DocumentSummary[]> {
+  const res = await fetch(`${API_BASE}/api/documents/demo-pack`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to load demo pack");
+  return res.json();
+}
+
+export async function fetchDocumentDetail(id: string): Promise<DocumentDetail> {
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to fetch document details");
+  return res.json();
+}
+
+export async function submitManualCorrections(
+  id: string,
+  payload: {
+    invoice_number: string | null;
+    invoice_date: string | null;
+    supplier_name: string | null;
+    customer_name: string | null;
+    subtotal: number | null;
+    tax: number | null;
+    total: number | null;
+    currency: string | null;
+    line_items: LineItem[];
+    mark_reviewed: boolean;
+    reviewer_name: string;
+    notes?: string | null;
+  }
+): Promise<DocumentDetail> {
+  const res = await fetch(`${API_BASE}/api/documents/${id}/corrections`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed to save manual corrections");
+  return res.json();
+}
+
+export async function reprocessDocument(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/documents/${id}/reprocess`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to reprocess document");
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("Failed to delete document");
+}
+
+export async function searchDocumentsApi(params: {
+  q: string;
+  mode: "hybrid" | "semantic" | "keyword";
+  file_type?: string;
+  needs_manual_review?: string;
+  currency?: string;
+  supplier?: string;
+  min_total?: string;
+  max_total?: string;
+}): Promise<SearchResponse> {
+  const qs = new URLSearchParams();
+  qs.set("q", params.q);
+  qs.set("mode", params.mode);
+  if (params.file_type) qs.set("file_type", params.file_type);
+  if (params.needs_manual_review === "true" || params.needs_manual_review === "false") {
+    qs.set("needs_manual_review", params.needs_manual_review);
+  }
+  if (params.currency) qs.set("currency", params.currency);
+  if (params.supplier) qs.set("supplier", params.supplier);
+  if (params.min_total) qs.set("min_total", params.min_total);
+  if (params.max_total) qs.set("max_total", params.max_total);
+
+  const res = await fetch(`${API_BASE}/api/documents/search?${qs.toString()}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Search request failed");
+  return res.json();
+}
+
+export async function fetchCrossVerification(): Promise<CrossVerificationResponse> {
+  const res = await fetch(`${API_BASE}/api/documents/cross-verification`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to load cross-verification report");
+  return res.json();
+}
+
+export async function configureApiKeys(payload: {
+  gemini_api_key?: string;
+  groq_api_key?: string;
+}): Promise<{ updated: boolean; gemini_configured: boolean; groq_configured: boolean }> {
+  const res = await fetch(`${API_BASE}/api/settings/api-keys`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed to update API keys");
+  return res.json();
+}
+
+export function getDocumentFileUrl(id: string): string {
+  return `${API_BASE}/api/documents/${id}/file`;
+}
