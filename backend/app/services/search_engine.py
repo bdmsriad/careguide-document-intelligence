@@ -245,6 +245,8 @@ def search_documents(
     currency: Optional[str] = None,
     supplier: Optional[str] = None,
     customer: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     min_total: Optional[float] = None,
     max_total: Optional[float] = None,
     limit: int = 30,
@@ -272,6 +274,10 @@ def search_documents(
         if supplier and (not inv or supplier.lower() not in (inv.supplier_name or "").lower()):
             continue
         if customer and (not inv or customer.lower() not in (inv.customer_name or "").lower()):
+            continue
+        if date_from and (not inv or not inv.invoice_date or inv.invoice_date < date_from):
+            continue
+        if date_to and (not inv or not inv.invoice_date or inv.invoice_date > date_to):
             continue
         if min_total is not None and (not inv or inv.total is None or inv.total < min_total):
             continue

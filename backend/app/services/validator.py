@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.models import Document, ExtractedInvoice, ValidationIssue
-from app.schemas import CrossVerificationItemOut, CrossVerificationResponseOut, InvoiceExtractionSchema
+from app.schemas import (
+    CrossVerificationItemOut,
+    CrossVerificationResponseOut,
+    FieldComparisonRow,
+    InvoiceExtractionSchema,
+    PairwiseCompareResponseOut,
+)
 
 
 @dataclass
@@ -507,4 +513,157 @@ def build_cross_verification_report(db: Session) -> CrossVerificationResponseOut
         discrepancy_count=discrepancy,
         single_source_count=single_source,
         items=items_out,
+    )
+
+
+def compare_two_documents(src_doc: Document, tgt_doc: Document) -> PairwiseCompareResponseOut:
+    """
+    Explicit pairwise document cross-verification supporting:
+    - PDF/Image <-> PDF/Image (PDF - PDF Cross Verification)
+    - PDF/Image <-> Excel/CSV (PDF - Excel Cross Verification, searching multi-sheet ledger rows automatically!)
+    """
+    src_is_sheet = src_doc.file_type in ("xlsx", "xls", "csv")
+    tgt_is_sheet = tgt_doc.file_type in ("xlsx", "xls", "csv")
+
+    if not src_is_sheet and not tgt_is_sheet:
+        comp_type = "PDF_TO_PDF"
+    elif src_is_sheet != tgt_is_sheet:
+        comp_type = "PDF_TO_EXCEL"
+    else:
+        comp_type = "EXCEL_TO_EXCEL"
+
+    src_inv = src_doc.extracted_invoice
+    tgt_inv = tgt_doc.extracted_invoice
+
+    def _inv_to_dict(inv: Optional[ExtractedInvoice]) -> Dict[str, Any]:
+        if not inv:
+            return {}
+        return {
+            "invoice_number": inv.invoice_number,
+            "invoice_date": inv.invoice_date,
+            "supplier_name": inv.supplier_name,
+            "customer_name": inv.customer_name,
+            "subtotal": inv.subtotal,
+            "tax": inv.tax,
+            "total": inv.total,
+            "currency": inv.currency,
+        }
+
+    src_rec = _inv_to_dict(src_inv)
+    tgt_rec = _inv_to_dict(tgt_inv)
+    matched_sheet: Optional[str] = None
+
+    # If target is a multi-row spreadsheet (or multi-invoice batch PDF), find the row matching source invoice_number
+    if tgt_inv and tgt_inv.extra_records_json:
+        try:
+            candidates = json.loads(tgt_inv.extra_records_json)
+        except Exception:
+            candidates = []
+        if candidates:
+            src_num = _norm_str(src_rec.get("invoice_number"))
+            best_row = None
+            for cand in candidates:
+                if src_num and _norm_str(cand.get("invoice_number")) == src_num:
+                    best_row = cand
+                    break
+            if best_row is None and src_rec.get("supplier_name"):
+                s_sup = _norm_str(src_rec.get("supplier_name"))
+                for cand in candidates:
+                    c_sup = _norm_str(cand.get("supplier_name"))
+                    if s_sup and c_sup and (s_sup in c_sup or c_sup in s_sup):
+                        best_row = cand
+                        break
+            if best_row is not None:
+                tgt_rec = best_row
+                matched_sheet = best_row.get("sheet_name")
+
+    # Conversely if source was the multi-row spreadsheet and target is a single PDF
+    elif src_inv and src_inv.extra_records_json and not tgt_is_sheet:
+        try:
+            candidates = json.loads(src_inv.extra_records_json)
+        except Exception:
+            candidates = []
+        tgt_num = _norm_str(tgt_rec.get("invoice_number"))
+        for cand in candidates:
+            if tgt_num and _norm_str(cand.get("invoice_number")) == tgt_num:
+                src_rec = cand
+                matched_sheet = cand.get("sheet_name")
+                break
+
+    fields_spec = [
+        ("invoice_number", "Invoice Number", False),
+        ("invoice_date", "Invoice Date", False),
+        ("supplier_name", "Supplier Name", False),
+        ("customer_name", "Customer Name", False),
+        ("currency", "Currency", False),
+        ("subtotal", "Subtotal", True),
+        ("tax", "Tax", True),
+        ("total", "Total Amount", True),
+    ]
+
+    rows: List[FieldComparisonRow] = []
+    comparable_count = 0
+    matched_count = 0
+    critical_mismatch = False
+
+    for key, label, is_num in fields_spec:
+        sv = src_rec.get(key)
+        tv = tgt_rec.get(key)
+        if sv is None and tv is None:
+            rows.append(FieldComparisonRow(field=label, source_value=None, target_value=None, matched=True, note="Both null"))
+            continue
+
+        comparable_count += 1
+        if is_num:
+            if sv is not None and tv is not None and abs(float(sv) - float(tv)) <= 0.05:
+                ok = True
+                note = "Exact numeric match"
+            else:
+                ok = False
+                diff = abs(float(sv or 0) - float(tv or 0))
+                note = f"Difference of {diff:.2f}" if (sv is not None and tv is not None) else "Missing on one side"
+                if key in ("total", "subtotal", "tax"):
+                    critical_mismatch = True
+        else:
+            ns, nt = _norm_str(str(sv)) if sv is not None else "", _norm_str(str(tv)) if tv is not None else ""
+            if ns and nt and (ns == nt or ns in nt or nt in ns):
+                ok = True
+                note = "Matched"
+            else:
+                ok = False
+                note = "Value mismatch" if (ns and nt) else "Missing on one side"
+                if key == "invoice_number":
+                    critical_mismatch = True
+
+        if ok:
+            matched_count += 1
+        rows.append(FieldComparisonRow(field=label, source_value=sv, target_value=tv, matched=ok, note=note))
+
+    score = round((matched_count / max(1, comparable_count)) * 100.0, 1)
+    if comparable_count == 0 or (
+        src_rec.get("invoice_number")
+        and tgt_rec.get("invoice_number")
+        and _norm_str(src_rec.get("invoice_number")) != _norm_str(tgt_rec.get("invoice_number"))
+    ):
+        overall = "NO_MATCHING_RECORD" if score < 40.0 else "DISCREPANCY"
+    elif critical_mismatch or score < 100.0:
+        overall = "DISCREPANCY"
+    else:
+        overall = "MATCHED"
+
+    summary = (
+        f"{comp_type.replace('_', '-')} comparison between '{src_doc.filename}' and '{tgt_doc.filename}'"
+        + (f" (sheet '{matched_sheet}')" if matched_sheet else "")
+        + f": {overall} ({score}% field agreement)."
+    )
+
+    return PairwiseCompareResponseOut(
+        comparison_type=comp_type,
+        overall_status=overall,
+        source_filename=src_doc.filename,
+        target_filename=tgt_doc.filename,
+        matched_target_sheet=matched_sheet,
+        match_score_pct=score,
+        field_comparisons=rows,
+        summary=summary,
     )

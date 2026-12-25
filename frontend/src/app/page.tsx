@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Download,
   FileSpreadsheet,
   FileText,
   GitCompare,
@@ -20,6 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  compareTwoDocumentsApi,
   configureApiKeys,
   CrossVerificationResponse,
   DashboardStats,
@@ -28,7 +30,9 @@ import {
   fetchCrossVerification,
   fetchDocuments,
   fetchStats,
+  getExportUrl,
   loadDemoPack,
+  PairwiseCompareResponse,
   reprocessDocument,
   searchDocumentsApi,
   SearchResponse,
@@ -61,14 +65,21 @@ export default function DashboardPage() {
   const [filterReview, setFilterReview] = useState("");
   const [filterCurrency, setFilterCurrency] = useState("");
   const [filterSupplier, setFilterSupplier] = useState("");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
   const [filterMinTotal, setFilterMinTotal] = useState("");
   const [filterMaxTotal, setFilterMaxTotal] = useState("");
   const [searchRes, setSearchRes] = useState<SearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
 
-  // Cross-verification state
+  // Cross-verification & Pairwise Compare state
   const [crossReport, setCrossReport] =
     useState<CrossVerificationResponse | null>(null);
+  const [compareSourceId, setCompareSourceId] = useState("");
+  const [compareTargetId, setCompareTargetId] = useState("");
+  const [compareResult, setCompareResult] =
+    useState<PairwiseCompareResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
 
   // API Key modal state
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -167,6 +178,8 @@ export default function DashboardPage() {
         needs_manual_review: filterReview || undefined,
         currency: filterCurrency || undefined,
         supplier: filterSupplier || undefined,
+        date_from: filterDateFrom || undefined,
+        date_to: filterDateTo || undefined,
         min_total: filterMinTotal || undefined,
         max_total: filterMaxTotal || undefined,
       });
@@ -245,6 +258,18 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <a
+              href={getExportUrl("csv")}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Export CSV
+            </a>
+            <a
+              href={getExportUrl("json")}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Export JSON
+            </a>
             <button
               onClick={() => setShowKeyModal(true)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
@@ -786,7 +811,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Structured Filters */}
-              <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-4 lg:grid-cols-8">
                 <select
                   value={filterType}
                   onChange={(e) => setFilterType(e.target.value)}
@@ -815,7 +840,7 @@ export default function DashboardPage() {
                 <input
                   value={filterCurrency}
                   onChange={(e) => setFilterCurrency(e.target.value)}
-                  placeholder="Currency (e.g. USD)"
+                  placeholder="Currency (USD)"
                   className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs uppercase"
                 />
 
@@ -823,6 +848,22 @@ export default function DashboardPage() {
                   value={filterSupplier}
                   onChange={(e) => setFilterSupplier(e.target.value)}
                   placeholder="Supplier filter"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+
+                <input
+                  type="date"
+                  value={filterDateFrom}
+                  onChange={(e) => setFilterDateFrom(e.target.value)}
+                  title="Date From"
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+
+                <input
+                  type="date"
+                  value={filterDateTo}
+                  onChange={(e) => setFilterDateTo(e.target.value)}
+                  title="Date To"
                   className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                 />
 
@@ -933,6 +974,136 @@ export default function DashboardPage() {
         {/* ==================== TAB 3: CROSS-VERIFICATION (PDF <-> EXCEL / PDF) ==================== */}
         {activeTab === "cross_verify" && (
           <div className="space-y-5">
+            {/* Direct Side-by-Side PDF-PDF & PDF-Excel Comparator */}
+            <div className="rounded-2xl border border-indigo-200/80 bg-white p-5 shadow-2xs space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Direct Side-by-Side Document Comparator (PDF ↔ PDF &amp; PDF ↔ Excel/CSV)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Select any two processed documents below to run an explicit field-by-field reconciliation (automatically locates the matching invoice row inside multi-sheet Excel/CSV ledgers).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <select
+                  value={compareSourceId}
+                  onChange={(e) => setCompareSourceId(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-5"
+                >
+                  <option value="">Select Source Document A (e.g. PDF / Image)...</option>
+                  {documents
+                    .filter((d) => d.status === "COMPLETED")
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        [{d.file_type.toUpperCase()}] {d.filename} (
+                        {d.invoice?.invoice_number || "no inv#"})
+                      </option>
+                    ))}
+                </select>
+
+                <select
+                  value={compareTargetId}
+                  onChange={(e) => setCompareTargetId(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-5"
+                >
+                  <option value="">Select Target Document B (e.g. PDF / Excel / CSV)...</option>
+                  {documents
+                    .filter((d) => d.status === "COMPLETED")
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        [{d.file_type.toUpperCase()}] {d.filename} (
+                        {d.invoice?.invoice_number || "multi-row"})
+                      </option>
+                    ))}
+                </select>
+
+                <button
+                  disabled={!compareSourceId || !compareTargetId || comparing}
+                  onClick={async () => {
+                    setComparing(true);
+                    try {
+                      const res = await compareTwoDocumentsApi(
+                        compareSourceId,
+                        compareTargetId
+                      );
+                      setCompareResult(res);
+                    } catch (e) {
+                      showNotice("err", (e as Error).message);
+                    } finally {
+                      setComparing(false);
+                    }
+                  }}
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 sm:col-span-2"
+                >
+                  {comparing ? "Comparing..." : "Compare Now"}
+                </button>
+              </div>
+
+              {compareResult && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900">
+                      {compareResult.summary}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        compareResult.overall_status === "MATCHED"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-rose-100 text-rose-800"
+                      }`}
+                    >
+                      {compareResult.comparison_type} • {compareResult.match_score_pct}% Match
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Field</th>
+                          <th className="px-3 py-2">{compareResult.source_filename}</th>
+                          <th className="px-3 py-2">
+                            {compareResult.target_filename}
+                            {compareResult.matched_target_sheet
+                              ? ` (${compareResult.matched_target_sheet})`
+                              : ""}
+                          </th>
+                          <th className="px-3 py-2">Verification</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {compareResult.field_comparisons.map((row) => (
+                          <tr key={row.field}>
+                            <td className="px-3 py-1.5 font-medium text-slate-700">
+                              {row.field}
+                            </td>
+                            <td className="px-3 py-1.5 font-mono text-slate-800">
+                              {row.source_value != null ? String(row.source_value) : "null"}
+                            </td>
+                            <td className="px-3 py-1.5 font-mono text-slate-800">
+                              {row.target_value != null ? String(row.target_value) : "null"}
+                            </td>
+                            <td className="px-3 py-1.5">
+                              {row.matched ? (
+                                <span className="font-semibold text-emerald-700">
+                                  ✓ {row.note}
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-rose-700">
+                                  ✕ {row.note}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>

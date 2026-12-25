@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,8 @@ from app.schemas import (
     InvoiceExtractionSchema,
     LineItemSchema,
     ManualCorrectionRequest,
+    PairwiseCompareRequest,
+    PairwiseCompareResponseOut,
     ProcessingLogOut,
     SearchResponseOut,
     ValidationIssueOut,
@@ -46,7 +48,11 @@ from app.services.search_engine import (
     search_documents,
     serialize_document_summary,
 )
-from app.services.validator import build_cross_verification_report, validate_extracted_document
+from app.services.validator import (
+    build_cross_verification_report,
+    compare_two_documents,
+    validate_extracted_document,
+)
 from app.services.worker_queue import job_queue
 
 router = APIRouter(prefix="/api")
@@ -238,6 +244,8 @@ def search_documents_endpoint(
     currency: Optional[str] = Query(default=None),
     supplier: Optional[str] = Query(default=None),
     customer: Optional[str] = Query(default=None),
+    date_from: Optional[str] = Query(default=None, description="ISO YYYY-MM-DD start date"),
+    date_to: Optional[str] = Query(default=None, description="ISO YYYY-MM-DD end date"),
     min_total: Optional[float] = Query(default=None),
     max_total: Optional[float] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
@@ -253,6 +261,8 @@ def search_documents_endpoint(
         currency=currency,
         supplier=supplier,
         customer=customer,
+        date_from=date_from,
+        date_to=date_to,
         min_total=min_total,
         max_total=max_total,
         limit=limit,
@@ -262,6 +272,87 @@ def search_documents_endpoint(
 @router.get("/documents/cross-verification", response_model=CrossVerificationResponseOut)
 def get_cross_verification(db: Session = Depends(get_db)):
     return build_cross_verification_report(db)
+
+
+@router.post("/documents/compare", response_model=PairwiseCompareResponseOut)
+def compare_documents_endpoint(payload: PairwiseCompareRequest, db: Session = Depends(get_db)):
+    """Explicit side-by-side PDF-to-PDF or PDF-to-Excel cross-verification between any two documents."""
+    src = db.query(Document).filter(Document.id == payload.source_document_id).first()
+    tgt = db.query(Document).filter(Document.id == payload.target_document_id).first()
+    if not src or not tgt:
+        raise HTTPException(status_code=404, detail="One or both documents were not found.")
+    return compare_two_documents(src, tgt)
+
+
+@router.get("/documents/export")
+def export_extracted_data(
+    format: str = Query(default="csv", pattern="^(csv|json)$"),
+    verified_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Export structured extracted invoice records as CSV or JSON for ERP / internal system ingestion."""
+    import csv as _csv
+    import io as _io
+
+    q = db.query(Document).filter(Document.status == "COMPLETED")
+    if verified_only:
+        q = q.filter(Document.needs_manual_review.is_(False))
+    docs = q.order_by(Document.created_at.desc()).all()
+
+    records = []
+    for d in docs:
+        inv = d.extracted_invoice
+        records.append(
+            {
+                "document_id": d.id,
+                "filename": d.filename,
+                "file_type": d.file_type,
+                "invoice_number": inv.invoice_number if inv else None,
+                "invoice_date": inv.invoice_date if inv else None,
+                "supplier_name": inv.supplier_name if inv else None,
+                "customer_name": inv.customer_name if inv else None,
+                "subtotal": inv.subtotal if inv else None,
+                "tax": inv.tax if inv else None,
+                "total": inv.total if inv else None,
+                "currency": inv.currency if inv else None,
+                "needs_manual_review": d.needs_manual_review,
+                "confidence_score": inv.confidence_score if inv else 0.0,
+                "extraction_method": inv.extraction_method if inv else None,
+            }
+        )
+
+    if format == "json":
+        return Response(
+            content=json.dumps(records, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="extracted_invoices.json"'},
+        )
+
+    sio = _io.StringIO()
+    fieldnames = [
+        "document_id",
+        "filename",
+        "file_type",
+        "invoice_number",
+        "invoice_date",
+        "supplier_name",
+        "customer_name",
+        "subtotal",
+        "tax",
+        "total",
+        "currency",
+        "needs_manual_review",
+        "confidence_score",
+        "extraction_method",
+    ]
+    writer = _csv.DictWriter(sio, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(records)
+    return Response(
+        content=sio.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="extracted_invoices.csv"'},
+    )
 
 
 @router.get("/documents/{document_id}/status", response_model=DocumentStatusOut)

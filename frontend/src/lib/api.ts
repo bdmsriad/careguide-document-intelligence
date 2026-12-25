@@ -129,6 +129,25 @@ export interface CrossVerificationResponse {
   items: CrossVerificationItem[];
 }
 
+export interface FieldComparisonRow {
+  field: string;
+  source_value: unknown;
+  target_value: unknown;
+  matched: boolean;
+  note: string | null;
+}
+
+export interface PairwiseCompareResponse {
+  comparison_type: string;
+  overall_status: "MATCHED" | "DISCREPANCY" | "NO_MATCHING_RECORD";
+  source_filename: string;
+  target_filename: string;
+  matched_target_sheet: string | null;
+  match_score_pct: number;
+  field_comparisons: FieldComparisonRow[];
+  summary: string;
+}
+
 export async function fetchStats(): Promise<DashboardStats> {
   const res = await fetch(`${API_BASE}/api/stats`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch stats");
@@ -229,6 +248,8 @@ export async function searchDocumentsApi(params: {
   needs_manual_review?: string;
   currency?: string;
   supplier?: string;
+  date_from?: string;
+  date_to?: string;
   min_total?: string;
   max_total?: string;
 }): Promise<SearchResponse> {
@@ -241,6 +262,8 @@ export async function searchDocumentsApi(params: {
   }
   if (params.currency) qs.set("currency", params.currency);
   if (params.supplier) qs.set("supplier", params.supplier);
+  if (params.date_from) qs.set("date_from", params.date_from);
+  if (params.date_to) qs.set("date_to", params.date_to);
   if (params.min_total) qs.set("min_total", params.min_total);
   if (params.max_total) qs.set("max_total", params.max_total);
 
@@ -274,4 +297,24 @@ export async function configureApiKeys(payload: {
 
 export function getDocumentFileUrl(id: string): string {
   return `${API_BASE}/api/documents/${id}/file`;
+}
+
+export function getExportUrl(format: "csv" | "json"): string {
+  return `${API_BASE}/api/documents/export?format=${format}`;
+}
+
+export async function compareTwoDocumentsApi(
+  sourceId: string,
+  targetId: string
+): Promise<PairwiseCompareResponse> {
+  const res = await fetch(`${API_BASE}/api/documents/compare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      source_document_id: sourceId,
+      target_document_id: targetId,
+    }),
+  });
+  if (!res.ok) throw new Error("Failed to compare documents");
+  return res.json();
 }

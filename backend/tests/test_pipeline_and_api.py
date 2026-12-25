@@ -380,6 +380,34 @@ def test_end_to_end_api_upload_search_corrections_cross_verify_and_reprocess():
         assert cv_after["matched_count"] == 1
         assert cv_after["discrepancy_count"] == 0
 
+        # Verify Explicit Pairwise PDF <-> Excel Compare endpoint
+        cmp_res = client.post(
+            "/api/documents/compare",
+            json={"source_document_id": doc_ids[0], "target_document_id": doc_ids[1]},
+        )
+        assert cmp_res.status_code == 200
+        cmp_data = cmp_res.json()
+        assert cmp_data["comparison_type"] == "PDF_TO_EXCEL"
+        assert cmp_data["overall_status"] == "MATCHED"
+        assert cmp_data["match_score_pct"] == 100.0
+
+        # Verify Date-Range Search filter & CSV/JSON ERP export endpoints + Security Headers
+        dt_search = client.get(
+            "/api/documents/search",
+            params={"q": "", "date_from": "2026-12-01", "date_to": "2026-12-31"},
+        )
+        assert dt_search.status_code == 200
+        assert dt_search.headers.get("X-Content-Type-Options") == "nosniff"
+        assert dt_search.json()["total"] >= 2
+
+        csv_exp = client.get("/api/documents/export?format=csv")
+        assert csv_exp.status_code == 200
+        assert "INV-API-100" in csv_exp.text
+
+        json_exp = client.get("/api/documents/export?format=json")
+        assert json_exp.status_code == 200
+        assert any(r["invoice_number"] == "INV-API-100" for r in json_exp.json())
+
         # Verify Failed-Job Reprocessing endpoint increments retry_count and re-runs cleanly
         reproc_res = client.post(f"/api/documents/{doc_ids[2]}/reprocess")
         assert reproc_res.status_code == 202

@@ -180,6 +180,30 @@ class CrossVerificationResponseOut(BaseModel):
     items: List[CrossVerificationItemOut]
 
 
+class PairwiseCompareRequest(BaseModel):
+    source_document_id: str
+    target_document_id: str
+
+
+class FieldComparisonRow(BaseModel):
+    field: str
+    source_value: Any = None
+    target_value: Any = None
+    matched: bool
+    note: Optional[str] = None
+
+
+class PairwiseCompareResponseOut(BaseModel):
+    comparison_type: str  # PDF_TO_PDF, PDF_TO_EXCEL, EXCEL_TO_EXCEL
+    overall_status: str  # MATCHED, DISCREPANCY, NO_MATCHING_RECORD
+    source_filename: str
+    target_filename: str
+    matched_target_sheet: Optional[str] = None
+    match_score_pct: float
+    field_comparisons: List[FieldComparisonRow] = Field(default_factory=list)
+    summary: str
+
+
 class DashboardStatsOut(BaseModel):
     total_documents: int
     completed_documents: int
