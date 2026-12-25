@@ -148,6 +148,63 @@ export interface PairwiseCompareResponse {
   summary: string;
 }
 
+export interface ExecutiveAnalytics {
+  total_documents: number;
+  completed_documents: number;
+  straight_through_processing_pct: number;
+  average_confidence_pct: number;
+  spend_by_currency: Record<
+    string,
+    { total_spend: number; total_tax: number; invoice_count: number }
+  >;
+  top_suppliers: {
+    supplier_name: string;
+    invoice_count: number;
+    total_spend: number;
+    currency: string;
+  }[];
+  validation_rule_breakdown: {
+    rule_code: string;
+    severity: string;
+    count: number;
+  }[];
+  stage_latency_ms: Record<string, number>;
+  extraction_mode_breakdown: Record<string, number>;
+}
+
+export interface BenchmarkMetrics {
+  available?: boolean;
+  total_dataset_files?: number;
+  valid_documents_count?: number;
+  corrupted_documents_count?: number;
+  valid_document_success_rate_pct?: number;
+  corrupted_file_graceful_detection_rate_pct?: number;
+  macro_field_extraction_accuracy_pct?: number;
+  zero_hallucination_specificity_pct?: number;
+  field_level_accuracy_pct?: Record<string, number>;
+  median_processing_time_ms?: number;
+  p95_processing_time_ms?: number;
+  enterprise_1000_page_pdf_time_ms?: number;
+}
+
+export interface RagCitation {
+  document_id: string;
+  filename: string;
+  invoice_number: string | null;
+  supplier_name: string | null;
+  total: number | null;
+  currency: string | null;
+  relevance_pct: number;
+  snippet: string | null;
+}
+
+export interface RagCopilotResponse {
+  question: string;
+  answer: string;
+  engine: string;
+  citations: RagCitation[];
+}
+
 export async function fetchStats(): Promise<DashboardStats> {
   const res = await fetch(`${API_BASE}/api/stats`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch stats");
@@ -316,5 +373,42 @@ export async function compareTwoDocumentsApi(
     }),
   });
   if (!res.ok) throw new Error("Failed to compare documents");
+  return res.json();
+}
+
+export async function fetchAnalytics(): Promise<ExecutiveAnalytics> {
+  const res = await fetch(`${API_BASE}/api/analytics`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch analytics");
+  return res.json();
+}
+
+export async function fetchBenchmark(): Promise<BenchmarkMetrics> {
+  const res = await fetch(`${API_BASE}/api/benchmark`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch benchmark metrics");
+  return res.json();
+}
+
+export async function askRagCopilotApi(
+  question: string
+): Promise<RagCopilotResponse> {
+  const res = await fetch(`${API_BASE}/api/documents/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error("RAG Copilot query failed");
+  return res.json();
+}
+
+export async function runBulkActionApi(
+  documentIds: string[],
+  action: "reprocess" | "delete" | "approve_clean"
+): Promise<{ action: string; affected_count: number }> {
+  const res = await fetch(`${API_BASE}/api/documents/bulk-action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ document_ids: documentIds, action }),
+  });
+  if (!res.ok) throw new Error("Bulk action failed");
   return res.json();
 }

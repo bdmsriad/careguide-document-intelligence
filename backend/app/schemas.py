@@ -221,3 +221,12 @@ class DashboardStatsOut(BaseModel):
 class ApiKeyConfigRequest(BaseModel):
     gemini_api_key: Optional[str] = None
     groq_api_key: Optional[str] = None
+
+
+class RagQuestionRequest(BaseModel):
+    question: str
+
+
+class BulkActionRequest(BaseModel):
+    document_ids: List[str]
+    action: str  # reprocess | delete | approve_clean

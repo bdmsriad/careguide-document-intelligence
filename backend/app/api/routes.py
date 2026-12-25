@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.schemas import (
     ApiKeyConfigRequest,
+    BulkActionRequest,
     CrossVerificationResponseOut,
     DashboardStatsOut,
     DocumentDetailOut,
@@ -37,8 +38,14 @@ from app.schemas import (
     PairwiseCompareRequest,
     PairwiseCompareResponseOut,
     ProcessingLogOut,
+    RagQuestionRequest,
     SearchResponseOut,
     ValidationIssueOut,
+)
+from app.services.analytics_and_rag import (
+    answer_document_question,
+    build_executive_analytics,
+    load_benchmark_metrics,
 )
 from app.services.demo_generator import generate_demo_pack_files
 from app.services.document_processor import SUPPORTED_EXTENSIONS
@@ -671,3 +678,76 @@ def configure_api_keys(payload: ApiKeyConfigRequest):
         "gemini_configured": bool(settings.gemini_api_key.strip()),
         "groq_configured": bool(settings.groq_api_key.strip()),
     }
+
+
+@router.get("/analytics")
+def get_executive_analytics(db: Session = Depends(get_db)):
+    """Executive BPO & Financial Intelligence Analytics (STP rate, vendor spend, error breakdown, stage latency)."""
+    return build_executive_analytics(db)
+
+
+@router.get("/benchmark")
+def get_evaluation_benchmark():
+    """Return actual measured 24-document labeled benchmark metrics for in-app visualization."""
+    return load_benchmark_metrics()
+
+
+@router.post("/documents/ask")
+def ask_rag_copilot(payload: RagQuestionRequest, db: Session = Depends(get_db)):
+    """Grounded RAG Q&A Copilot answering financial and audit questions with source citations."""
+    return answer_document_question(db=db, question=payload.question)
+
+
+@router.post("/documents/bulk-action")
+def execute_bulk_action(payload: BulkActionRequest, db: Session = Depends(get_db)):
+    """Enterprise batch operations across multiple selected documents (reprocess, delete, approve)."""
+    if not payload.document_ids:
+        raise HTTPException(status_code=400, detail="No document IDs selected.")
+
+    affected = 0
+    docs = db.query(Document).filter(Document.id.in_(payload.document_ids)).all()
+    if payload.action == "delete":
+        for doc in docs:
+            fpath = Path(doc.stored_path)
+            db.delete(doc)
+            affected += 1
+            if fpath.exists():
+                try:
+                    fpath.unlink()
+                except OSError:
+                    pass
+        db.commit()
+    elif payload.action == "reprocess":
+        for doc in docs:
+            if Path(doc.stored_path).exists():
+                doc.retry_count = (doc.retry_count or 0) + 1
+                doc.status = "QUEUED"
+                doc.stage = "QUEUED"
+                doc.progress_pct = 0.0
+                doc.error_code = None
+                doc.error_message = None
+                affected += 1
+        db.commit()
+        for doc in docs:
+            if doc.status == "QUEUED":
+                job_queue.enqueue(doc.id)
+    elif payload.action == "approve_clean":
+        for doc in docs:
+            if doc.status == "COMPLETED":
+                doc.needs_manual_review = False
+                for iss in doc.validation_issues:
+                    iss.resolved = True
+                db.add(
+                    ProcessingLog(
+                        document_id=doc.id,
+                        stage="BULK_APPROVAL",
+                        status="MANUAL_EDIT",
+                        message="Bulk-approved by operations reviewer.",
+                    )
+                )
+                affected += 1
+        db.commit()
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported bulk action: {payload.action}")
+
+    return {"action": payload.action, "affected_count": affected}

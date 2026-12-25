@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Code2,
+  Copy,
   Download,
   Eye,
   FileText,
@@ -84,6 +85,11 @@ export default function DocumentInspectorModal({
 
   useEffect(() => {
     loadDetail();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
 
@@ -331,9 +337,22 @@ export default function DocumentInspectorModal({
                 )}
 
                 {leftTab === "json" && (
-                  <pre className="whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300">
-                    {JSON.stringify(detail.invoice, null, 2)}
-                  </pre>
+                  <div className="relative">
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          JSON.stringify(detail.invoice, null, 2)
+                        );
+                        setBanner("Copied structured JSON to clipboard.");
+                      }}
+                      className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      <Copy className="h-3 w-3" /> Copy JSON
+                    </button>
+                    <pre className="whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300">
+                      {JSON.stringify(detail.invoice, null, 2)}
+                    </pre>
+                  </div>
                 )}
               </div>
             </div>

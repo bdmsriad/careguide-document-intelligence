@@ -408,6 +408,28 @@ def test_end_to_end_api_upload_search_corrections_cross_verify_and_reprocess():
         assert json_exp.status_code == 200
         assert any(r["invoice_number"] == "INV-API-100" for r in json_exp.json())
 
+        # Verify v2.0 Enterprise Pro endpoints: Executive Analytics, Benchmark, RAG Copilot, and Bulk Actions
+        an_res = client.get("/api/analytics")
+        assert an_res.status_code == 200
+        assert an_res.json()["completed_documents"] >= 2
+
+        bm_res = client.get("/api/benchmark")
+        assert bm_res.status_code == 200
+
+        rag_res = client.post(
+            "/api/documents/ask",
+            json={"question": "Summarize total financial spend across all vendors"},
+        )
+        assert rag_res.status_code == 200
+        assert "Apex Clinical Diagnostics" in rag_res.json()["answer"]
+
+        bulk_res = client.post(
+            "/api/documents/bulk-action",
+            json={"document_ids": [doc_ids[0]], "action": "approve_clean"},
+        )
+        assert bulk_res.status_code == 200
+        assert bulk_res.json()["affected_count"] == 1
+
         # Verify Failed-Job Reprocessing endpoint increments retry_count and re-runs cleanly
         reproc_res = client.post(f"/api/documents/{doc_ids[2]}/reprocess")
         assert reproc_res.status_code == 202

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -29,6 +30,7 @@ CRITICAL ZERO-HALLUCINATION RULES:
 
 def extract_invoice_information(
     processed: ProcessedDocumentResult,
+    source_file_path: Optional[Path] = None,
 ) -> Tuple[InvoiceExtractionSchema, str, List[Dict[str, Any]]]:
     """
     Task 2 entry point: returns (InvoiceExtractionSchema, extraction_method, extra_records).
@@ -55,12 +57,21 @@ def extract_invoice_information(
     else:
         llm_context = raw_text
 
-    # 2. Primary LLM: Google Gemini Structured Outputs (if GEMINI_API_KEY configured)
+    # 2. Primary LLM: Google Gemini Structured Outputs (+ Multimodal Vision fusion on scanned images!)
     if settings.gemini_api_key.strip():
         try:
-            extracted = _extract_with_gemini(llm_context)
+            extracted, used_vision = _extract_with_gemini(
+                llm_context,
+                source_file_path=source_file_path,
+                file_type=processed.file_type,
+            )
             grounded = _verify_grounding(extracted, raw_text)
-            return grounded, f"gemini ({settings.gemini_model})", extra_records
+            label = (
+                f"gemini-vision+ocr ({settings.gemini_model})"
+                if used_vision
+                else f"gemini ({settings.gemini_model})"
+            )
+            return grounded, label, extra_records
         except Exception as exc:
             logger.warning("Gemini extraction failed, trying fallback engine: %s", exc)
 
@@ -78,14 +89,32 @@ def extract_invoice_information(
     return det_result, "deterministic-layout-parser", extra_records
 
 
-def _extract_with_gemini(document_text: str) -> InvoiceExtractionSchema:
+def _extract_with_gemini(
+    document_text: str,
+    source_file_path: Optional[Path] = None,
+    file_type: Optional[str] = None,
+) -> Tuple[InvoiceExtractionSchema, bool]:
     from google import genai
     from google.genai import types
 
     client = genai.Client(api_key=settings.gemini_api_key.strip())
+    contents: List[Any] = [f"DOCUMENT OCR / PARSED TEXT:\n\"\"\"\n{document_text}\n\"\"\""]
+    used_vision = False
+
+    # Multimodal Vision + OCR Fusion for JPG/PNG scans under 8 MB
+    if (
+        source_file_path is not None
+        and source_file_path.exists()
+        and file_type in ("jpg", "png")
+        and source_file_path.stat().st_size <= 8 * 1024 * 1024
+    ):
+        mime = "image/png" if file_type == "png" else "image/jpeg"
+        contents.append(types.Part.from_bytes(data=source_file_path.read_bytes(), mime_type=mime))
+        used_vision = True
+
     response = client.models.generate_content(
         model=settings.gemini_model,
-        contents=f"DOCUMENT TEXT:\n\"\"\"\n{document_text}\n\"\"\"",
+        contents=contents,
         config=types.GenerateContentConfig(
             system_instruction=EXTRACTION_SYSTEM_PROMPT,
             temperature=0.0,
@@ -96,7 +125,7 @@ def _extract_with_gemini(document_text: str) -> InvoiceExtractionSchema:
     if not response.text:
         raise RuntimeError("Empty response from Gemini API")
     data = json.loads(response.text)
-    return InvoiceExtractionSchema.model_validate(data)
+    return InvoiceExtractionSchema.model_validate(data), used_vision
 
 
 def _extract_with_groq(document_text: str) -> InvoiceExtractionSchema:

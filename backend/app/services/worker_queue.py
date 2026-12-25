@@ -195,7 +195,9 @@ def process_document_pipeline(document_id: str) -> None:
         db.commit()
 
         stage2_start = time.perf_counter()
-        extraction, method_used, extra_records = extract_invoice_information(processed)
+        extraction, method_used, extra_records = extract_invoice_information(
+            processed, source_file_path=Path(doc.stored_path)
+        )
         stage2_ms = (time.perf_counter() - stage2_start) * 1000.0
 
         inv_model = ExtractedInvoice(
