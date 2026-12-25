@@ -4,12 +4,12 @@
 
 ```mermaid
 flowchart TD
-    subgraph Client["Next.js 15 Web Dashboard (React 19 + TypeScript + Tailwind)"]
-        UPL["Multi-File Drag & Drop Uploader"]
-        MON["Live Queue & Page Progress Monitor"]
-        INSP["Split-Screen Inspector & Manual Correction Studio"]
-        SRCH["Hybrid Keyword + Vector Semantic Search UI"]
-        XVER["Cross-Verification Center (PDF <-> Excel / PDF)"]
+    subgraph Client["Next.js 15 Frontend & Admin Console (React 19 + TypeScript)"]
+        UPL["Operations Workspace (/): Upload, SSE Live Queue & Bulk Ops"]
+        INSP["Split-Screen Inspector: AI Box X-Ray, Fraud Risk & Manual Corrections"]
+        SRCH["Hybrid Vector Search & Grounded RAG Copilot Q&A"]
+        XVER["Cross-Verification Center (Side-by-Side PDF <-> Excel / PDF)"]
+        ADM["Admin Control Center (/admin): LLM Vault, Policies, API Keys & n8n Webhooks"]
     end
 
     subgraph API["FastAPI REST Server (/api/*)"]
@@ -191,6 +191,42 @@ erDiagram
         string status
         text message
         float duration_ms
+        datetime created_at
+    }
+
+    SYSTEM_POLICIES {
+        string id PK
+        string gemini_model
+        boolean enable_multimodal_vision
+        float min_confidence_threshold
+        float math_tolerance
+        int max_upload_size_mb
+        boolean require_customer_name
+        datetime updated_at
+    }
+
+    DEVELOPER_API_KEYS {
+        string id PK
+        string name
+        string key_prefix
+        string key_hash
+        string scopes
+        boolean is_active
+        int usage_count
+        datetime last_used_at
+        datetime created_at
+    }
+
+    WEBHOOK_ENDPOINTS {
+        string id PK
+        string name
+        string target_url
+        string secret_token
+        string events
+        boolean is_active
+        int delivery_count
+        int last_status_code
+        datetime last_triggered_at
         datetime created_at
     }
 ```

@@ -99,7 +99,19 @@ docker compose up --build
 
 ### Configuring a Free Google Gemini API Key (Optional, 1 Minute, No Credit Card)
 1. Visit https://aistudio.google.com/apikey and click **Create API key**.
-2. Paste it into `.env` (`GEMINI_API_KEY=AIza...`) **or** click **"Configure Free Gemini API Key"** in the top-right bar of the web UI at `http://localhost:3000`.
+2. Open the **Admin Control Center** at `http://localhost:3000/admin` (click **1-Click Reviewer Demo Admin Sign-In**) -> go to the **`AI & Multimodal OCR Engine`** tab -> paste your key and click **Save Provider Keys to Vault (`.env`)** *(or set `GEMINI_API_KEY=AIza...` directly in `.env`)*.
+
+---
+
+## Enterprise v3.0 Capabilities Beyond Core Requirements
+
+- **Role-Separated Admin Control Center (`/admin`) vs. Clean Operations Frontend (`/`):**
+  Operators work in a distraction-free document workspace (`/`), while administrators manage LLM credentials, validation governance thresholds, global audit logs, external `cg_live_...` Developer API keys, and outbound webhooks in `/admin`.
+- **AI Bounding-Box X-Ray Viewer:** Interactive color-coded bounding-box overlay (`Invoice ID / Date`, `Amounts`, `Text Blocks`) rendered directly over PDF pages and noisy scanned images inside the Split-Screen Inspector.
+- **AI Financial Fraud & Anomaly Risk Score (`0–100`):** Evaluates duplicate billing, cross-ledger dollar discrepancies, arithmetic tampering, future-dated invoices, abnormal tax ratios, and historical vendor spend spikes (`>2.2×` vendor average).
+- **Grounded Financial RAG Copilot (`/api/documents/ask`):** Natural-language audit & spend Q&A with clickable source document citations.
+- **HMAC-SHA256 Signed `n8n` / ERP Webhooks & Real-Time SSE Stream:** Push live signed `X-CareGuide-Signature` JSON events on document completion/flagging, paired with zero-latency `EventSource` SSE streaming (`/api/documents/stream`).
+- **Automated CI/CD & Cloud Blueprints:** GitHub Actions workflow (`.github/workflows/ci.yml`) running `pytest` + `24`-document evaluation + `Next.js` production build on every push, plus `docker-compose.yml`, `render.yaml`, and `frontend/vercel.json`.
 
 ---
 
@@ -109,16 +121,24 @@ docker compose up --build
 | :--- | :--- | :--- |
 | `POST` | `/api/documents/upload` | Upload multiple `PDF/JPG/PNG/TIFF/XLSX/XLS/CSV` files (`202 Accepted`, async queue) |
 | `POST` | `/api/documents/demo-pack` | Enqueue curated 5-file multi-format sample dataset |
-| `GET` | `/api/documents` | List documents with status, review flags, and format filters |
+| `GET` | `/api/documents` | List documents with status, review flags, risk scores, and format filters |
+| `GET` | `/api/documents/stream` | Real-time Server-Sent Events (`SSE`) live queue update stream |
 | `GET` | `/api/documents/{id}/status` | Poll real-time stage, progress %, and `pages_processed / page_count` |
-| `GET` | `/api/documents/{id}` | Retrieve extracted structured JSON, raw OCR text, validation errors, and audit logs |
-| `GET` | `/api/documents/{id}/file` | Stream original PDF/Image/Spreadsheet binary safely |
-| `PATCH` | `/api/documents/{id}/corrections` | Save human-in-the-loop corrections, re-validate math, and refresh vector index |
+| `GET` | `/api/documents/{id}` | Retrieve extracted structured JSON, raw OCR text, validation errors, risk analysis, and audit logs |
+| `GET` | `/api/documents/{id}/regions` | Normalized (`0..100%`) OCR & PDF bounding boxes for AI Box X-Ray overlay |
+| `GET` | `/api/documents/{id}/page-image` | Render any PDF page or image/TIFF frame to PNG |
+| `PATCH` | `/api/documents/{id}/corrections` | Save human-in-the-loop corrections, re-validate math/risk, and refresh vector index |
 | `POST` | `/api/documents/{id}/reprocess` | Re-queue failed or updated job into background workers |
-| `GET` | `/api/documents/search` | Hybrid, Semantic Vector, or Keyword search with metadata filters |
-| `GET` | `/api/documents/cross-verification` | Reconcile `PDF ↔ Excel/CSV` ledgers and `PDF ↔ PDF` duplicates/discrepancies |
-| `GET` | `/api/stats` | Real-time KPI summary and average pipeline latency |
-| `POST` | `/api/settings/api-keys` | Configure `GEMINI_API_KEY` / `GROQ_API_KEY` at runtime |
+| `POST` | `/api/documents/bulk-action` | Batch `approve_clean`, `reprocess`, or `delete` across selected documents |
+| `GET` | `/api/documents/search` | Hybrid, Semantic Vector, or Keyword search with date/amount/vendor filters |
+| `POST` | `/api/documents/ask` | Grounded RAG Copilot Q&A over indexed documents with source citations |
+| `GET` | `/api/documents/cross-verification` | Global `PDF ↔ Excel/CSV` ledger and `PDF ↔ PDF` cross-verification report |
+| `POST` | `/api/documents/compare` | Direct side-by-side field reconciliation between any two documents |
+| `GET` | `/api/documents/export` | Export structured invoice records as `CSV` or `JSON` for ERP ingestion |
+| `GET` | `/api/analytics` & `/api/benchmark` | Executive vendor spend analytics, STP %, stage telemetry, and 24-file benchmark metrics |
+| `POST` | `/api/admin/login` & `/api/admin/config` | Admin authentication & live governance policy control (`X-Admin-Token`) |
+| `POST` | `/api/admin/api-keys` & `/api/admin/webhooks` | Issue SHA-256 hashed `cg_live_...` developer API keys & `whsec_...` signed `n8n` webhooks |
+| `GET` | `/api/integration/invoices` | External ERP gateway authenticated via Admin-issued `X-API-Key` header |
 
 ---
 

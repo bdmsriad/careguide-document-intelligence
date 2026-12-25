@@ -31,10 +31,22 @@ Even with `temperature=0.0` and strict JSON schemas, LLMs can occasionally hallu
 - Structured spreadsheets (`.xlsx`, `.xls`, `.csv`) bypass generative text guessing altogether by mapping normalized column headers directly into `InvoiceExtractionSchema` (`spreadsheet-structured` mode), while storing all multi-row ledger entries in `extra_records` for **PDF ↔ Excel Cross-Verification**.
 - When running offline without an external LLM API key, the system falls back seamlessly to a deterministic zero-hallucination layout & table parser (`deterministic-layout-parser`).
 
-### C. Semantic Search Embeddings Strategy (`backend/app/services/search_engine.py`)
+### C. Grounded Financial RAG Copilot Prompt (`backend/app/services/analytics_and_rag.py`)
 
-- **Cloud Mode:** Uses Google Gemini `gemini-embedding-001` L2-normalized dense embeddings when `GEMINI_API_KEY` is configured.
-- **Zero-Config Offline Mode (`local-semantic-v1`):** Uses a deterministic 384-dimensional signed feature-hashing vectorizer augmented with domain concept synonym anchors (healthcare/clinical, cloud/SaaS, office supplies, property maintenance, logistics, financial tax/billing) and character 4-grams for OCR typo resilience.
+```text
+You are CareGuide's Financial Document Intelligence Copilot.
+Answer the user's question strictly using ONLY the retrieved document records and financial summaries provided below.
+Rules:
+1. Cite source filenames in brackets like [01_clinical_supplies_digital.pdf] whenever referencing a document or amount.
+2. Never invent numbers, vendors, or dates not present in the context.
+3. Keep answers concise, structured with bullet points when listing multiple invoices, and highlight any validation flags or cross-verification discrepancies.
+```
+
+### D. Multimodal Vision Fusion & Semantic Embeddings Strategy (`ai_extractor.py` & `search_engine.py`)
+
+- **Multimodal Vision + OCR Fusion:** When `GEMINI_API_KEY` and `enable_multimodal_vision` are active in the Admin Console, `JPG`/`PNG` scans transmit both enhanced image bytes (`types.Part.from_bytes`) and horizontal row-aligned RapidOCR transcripts simultaneously to `gemini-2.5-flash`.
+- **Cloud Embedding Mode:** Uses Google Gemini `gemini-embedding-001` L2-normalized dense embeddings when `GEMINI_API_KEY` is configured.
+- **Zero-Config Offline Mode (`local-semantic-v1`):** Uses a deterministic 384-dimensional signed feature-hashing vectorizer augmented with multi-dimensional domain concept synonym anchors (healthcare/clinical, cloud/SaaS, office supplies, property maintenance, logistics, financial tax/billing) and character 4-grams for OCR typo resilience.
 
 ---
 
