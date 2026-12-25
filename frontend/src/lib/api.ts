@@ -71,6 +71,8 @@ export interface DocumentSummary {
   invoice: ExtractedInvoice | null;
   issue_count: number;
   error_issue_count: number;
+  risk_score: number;
+  risk_level: "LOW" | "MEDIUM" | "HIGH" | string;
 }
 
 export interface DocumentDetail extends DocumentSummary {
@@ -244,6 +246,37 @@ export interface GlobalAuditLog {
   status: string;
   message: string;
   duration_ms: number | null;
+  created_at: string;
+}
+
+export interface BoundingBoxRegion {
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+  text: string;
+  confidence: number;
+  tag: "INVOICE_ID" | "DATE" | "TOTAL_MONEY" | "TEXT" | string;
+}
+
+export interface DocumentRegionsResponse {
+  document_id: string;
+  page: number;
+  total_pages: number;
+  image_url: string;
+  regions: BoundingBoxRegion[];
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  name: string;
+  target_url: string;
+  secret_token: string;
+  events: string;
+  is_active: boolean;
+  delivery_count: number;
+  last_status_code: number | null;
+  last_triggered_at: string | null;
   created_at: string;
 }
 
@@ -616,5 +649,83 @@ export async function adminPurgeAllApi(
     headers: { "X-Admin-Token": token },
   });
   if (!res.ok) throw new Error("Failed purging workspace");
+  return res.json();
+}
+
+export async function fetchDocumentRegions(
+  documentId: string,
+  page = 1
+): Promise<DocumentRegionsResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/documents/${documentId}/regions?page=${page}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error("Failed loading visual X-Ray regions");
+  return res.json();
+}
+
+export async function fetchWebhooksApi(
+  token: string
+): Promise<WebhookEndpoint[]> {
+  const res = await fetch(`${API_BASE}/api/admin/webhooks`, {
+    headers: { "X-Admin-Token": token },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed loading webhooks");
+  return res.json();
+}
+
+export async function createWebhookApi(
+  token: string,
+  payload: { name: string; target_url: string; events: string }
+): Promise<WebhookEndpoint> {
+  const res = await fetch(`${API_BASE}/api/admin/webhooks`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed creating webhook");
+  return res.json();
+}
+
+export async function deleteWebhookApi(
+  token: string,
+  id: string
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/admin/webhooks/${id}`, {
+    method: "DELETE",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed deleting webhook");
+}
+
+export async function triggerTestWebhookApi(
+  token: string,
+  id: string
+): Promise<{
+  delivered: boolean;
+  status_code: number;
+  signature: string;
+  delivery_count: number;
+}> {
+  const res = await fetch(`${API_BASE}/api/admin/webhooks/${id}/test`, {
+    method: "POST",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed sending test webhook");
+  return res.json();
+}
+
+export async function fetchLoopbackWebhookEvents(
+  token: string
+): Promise<Record<string, unknown>[]> {
+  const res = await fetch(`${API_BASE}/api/admin/webhooks/loopback-events`, {
+    headers: { "X-Admin-Token": token },
+    cache: "no-store",
+  });
+  if (!res.ok) return [];
   return res.json();
 }

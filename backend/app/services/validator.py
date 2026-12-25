@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -687,3 +688,95 @@ def compare_two_documents(src_doc: Document, tgt_doc: Document) -> PairwiseCompa
         field_comparisons=rows,
         summary=summary,
     )
+
+
+def compute_fraud_and_anomaly_risk(
+    db: Session,
+    document: Document,
+    extraction: InvoiceExtractionSchema,
+    issues: List[ValidationIssue],
+) -> Dict[str, Any]:
+    """
+    AI Financial Fraud & Billing Anomaly Risk Scorer (0..100):
+    Evaluates duplicate billing, calculation tampering, cross-ledger discrepancies,
+    future-dated invoices, vendor historical price spikes (>2.2x average), and tax anomalies.
+    """
+    score = 0
+    factors: List[str] = []
+    issue_codes = {i.rule_code for i in issues if not i.resolved}
+
+    if "DUPLICATE_INVOICE" in issue_codes:
+        score += 42
+        factors.append("Duplicate billing detected against an existing processed invoice (+42 risk).")
+
+    if "CROSS_VERIFICATION_MISMATCH" in issue_codes:
+        score += 36
+        factors.append("Cross-verification dollar discrepancy between PDF/Image and Master Ledger (+36 risk).")
+
+    if "TOTAL_CALCULATION_MISMATCH" in issue_codes or "LINE_ITEM_MATH_ERROR" in issue_codes or "LINE_ITEMS_SUBTOTAL_MISMATCH" in issue_codes:
+        score += 34
+        factors.append("Arithmetic tampering or calculation inconsistency in financial totals (+34 risk).")
+
+    if "MISSING_REQUIRED_FIELD" in issue_codes:
+        score += 22
+        factors.append("Missing critical billing identifiers (such as Invoice Number or Supplier) (+22 risk).")
+
+    # Future-dated invoice anomaly check
+    if extraction.invoice_date:
+        try:
+            dt = datetime.strptime(extraction.invoice_date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            if dt > datetime.now(timezone.utc) + timedelta(days=3):
+                score += 25
+                factors.append(f"Future-dated invoice anomaly ({extraction.invoice_date}) (+25 risk).")
+        except ValueError:
+            pass
+
+    # Abnormal effective tax ratio (> 28% of subtotal)
+    if extraction.subtotal and extraction.subtotal > 0 and extraction.tax is not None:
+        ratio = extraction.tax / extraction.subtotal
+        if ratio > 0.28:
+            score += 18
+            factors.append(f"Unusually high tax-to-subtotal ratio ({ratio:.1%}) (+18 risk).")
+
+    # Historical vendor price spike (> 2.2x historical vendor average)
+    if extraction.supplier_name and extraction.total and extraction.total > 0:
+        hist = (
+            db.query(ExtractedInvoice.total)
+            .join(Document, ExtractedInvoice.document_id == Document.id)
+            .filter(
+                Document.id != document.id,
+                Document.status == "COMPLETED",
+                ExtractedInvoice.supplier_name == extraction.supplier_name,
+                ExtractedInvoice.total.is_not(None),
+            )
+            .all()
+        )
+        hist_vals = [float(h[0]) for h in hist if h[0] is not None and float(h[0]) > 0]
+        if hist_vals:
+            avg_vendor = sum(hist_vals) / len(hist_vals)
+            if extraction.total > avg_vendor * 2.2:
+                score += 28
+                factors.append(
+                    f"Vendor spend spike: {extraction.total:.2f} exceeds historical vendor average ({avg_vendor:.2f}) by >2.2x (+28 risk)."
+                )
+
+    if document.image_quality_score is not None and document.image_quality_score < 0.45:
+        score += 12
+        factors.append(f"Degraded scan quality ({document.image_quality_score:.2f}) increases OCR uncertainty (+12 risk).")
+
+    final_score = min(100, max(3 if not factors else score, score))
+    if final_score >= 60:
+        level = "HIGH"
+    elif final_score >= 25:
+        level = "MEDIUM"
+    else:
+        level = "LOW"
+
+    if not factors:
+        factors.append("Clean financial arithmetic, verified vendor profile, and zero duplicate signals.")
+
+    return {
+        "risk_score": final_score,
+        "risk_level": level,
+        "risk_factors": factors,
+    }

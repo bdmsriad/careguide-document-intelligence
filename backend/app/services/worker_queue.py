@@ -23,7 +23,8 @@ from app.models import (
 from app.services.ai_extractor import extract_invoice_information
 from app.services.document_processor import DocumentProcessingError, process_document_file
 from app.services.search_engine import build_invoice_summary_text, embed_texts
-from app.services.validator import validate_extracted_document
+from app.services.validator import compute_fraud_and_anomaly_risk, validate_extracted_document
+from app.services.webhook_dispatcher import dispatch_webhooks_for_document
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +261,10 @@ def process_document_pipeline(document_id: str) -> None:
         issues, needs_review = validate_extracted_document(db, doc, extraction)
         for iss in issues:
             db.add(iss)
+        risk_analysis = compute_fraud_and_anomaly_risk(db, doc, extraction, issues)
+        meta_dict = dict(processed.metadata)
+        meta_dict["risk_analysis"] = risk_analysis
+        doc.structured_metadata_json = json.dumps(meta_dict)
         doc.needs_manual_review = needs_review
         doc.progress_pct = 90.0
         db.commit()
@@ -336,6 +341,7 @@ def process_document_pipeline(document_id: str) -> None:
             f"Indexed {len(texts_to_embed)} semantic vector chunk(s) using '{emb_model}'. Total pipeline time: {total_ms:.0f} ms.",
             duration_ms=stage4_ms,
         )
+        dispatch_webhooks_for_document(doc.id)
 
     except DocumentProcessingError as dpe:
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)

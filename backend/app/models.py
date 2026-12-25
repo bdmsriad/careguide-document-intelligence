@@ -216,4 +216,25 @@ class DeveloperApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class WebhookEndpoint(Base):
+    """HMAC-SHA256 signed outbound webhooks for n8n, Make, QuickBooks, or Slack automation."""
+
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    secret_token: Mapped[str] = mapped_column(String(96), nullable=False)
+    events: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="document.completed,document.flagged,document.failed",
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    delivery_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_triggered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_invoice_num_supplier", ExtractedInvoice.invoice_number, ExtractedInvoice.supplier_name)

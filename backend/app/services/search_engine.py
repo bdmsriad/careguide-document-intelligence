@@ -209,6 +209,17 @@ def serialize_document_summary(doc: Document) -> DocumentSummaryOut:
     unresolved = [i for i in doc.validation_issues if not i.resolved]
     err_count = sum(1 for i in unresolved if i.severity == "ERROR")
 
+    risk_score = 100 if doc.status == "FAILED" else 0
+    risk_level = "HIGH" if doc.status == "FAILED" else "LOW"
+    if doc.structured_metadata_json:
+        try:
+            ra = json.loads(doc.structured_metadata_json).get("risk_analysis")
+            if ra:
+                risk_score = int(ra.get("risk_score", 0))
+                risk_level = str(ra.get("risk_level", "LOW"))
+        except Exception:
+            pass
+
     return DocumentSummaryOut(
         id=doc.id,
         filename=doc.filename,
@@ -232,6 +243,8 @@ def serialize_document_summary(doc: Document) -> DocumentSummaryOut:
         invoice=inv_out,
         issue_count=len(unresolved),
         error_issue_count=err_count,
+        risk_score=risk_score,
+        risk_level=risk_level,
     )
 
 

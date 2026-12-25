@@ -13,12 +13,17 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ScanSearch,
+  ShieldAlert,
   Trash2,
   X,
 } from "lucide-react";
 import {
+  API_BASE,
   DocumentDetail,
+  DocumentRegionsResponse,
   fetchDocumentDetail,
+  fetchDocumentRegions,
   getDocumentFileUrl,
   LineItem,
   reprocessDocument,
@@ -40,8 +45,14 @@ export default function DocumentInspectorModal({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reprocessing, setReprocessing] = useState(false);
-  const [leftTab, setLeftTab] = useState<"preview" | "text" | "json">("preview");
+  const [leftTab, setLeftTab] = useState<"preview" | "xray" | "text" | "json">(
+    "preview"
+  );
   const [banner, setBanner] = useState<string | null>(null);
+  const [xrayData, setXrayData] = useState<DocumentRegionsResponse | null>(null);
+  const [xrayPage, setXrayPage] = useState(1);
+  const [xrayLoading, setXrayLoading] = useState(false);
+  const [subRecordFilter, setSubRecordFilter] = useState("");
 
   // Editable invoice form state
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -92,6 +103,20 @@ export default function DocumentInspectorModal({
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
+
+  useEffect(() => {
+    if (
+      leftTab === "xray" &&
+      detail &&
+      !["xlsx", "xls", "csv"].includes(detail.file_type)
+    ) {
+      setXrayLoading(true);
+      fetchDocumentRegions(detail.id, xrayPage)
+        .then(setXrayData)
+        .catch(() => {})
+        .finally(() => setXrayLoading(false));
+    }
+  }, [leftTab, detail, xrayPage]);
 
   const parseOptNum = (v: string): number | null => {
     const trimmed = v.trim();
@@ -268,40 +293,125 @@ export default function DocumentInspectorModal({
           <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
             {/* LEFT PANE: Source Document / OCR Text / Structured JSON */}
             <div className="flex flex-col border-r border-slate-200 bg-slate-100/70 lg:col-span-5 overflow-hidden">
-              <div className="flex items-center gap-1 border-b border-slate-200 bg-white px-4 py-2">
+              <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-4 py-2">
                 <button
                   onClick={() => setLeftTab("preview")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium ${
                     leftTab === "preview"
                       ? "bg-slate-900 text-white"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  <Eye className="h-3.5 w-3.5" /> Visual Preview
+                  <Eye className="h-3.5 w-3.5" /> Preview
                 </button>
+                {!["xlsx", "xls", "csv"].includes(detail.file_type) && (
+                  <button
+                    onClick={() => setLeftTab("xray")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold ${
+                      leftTab === "xray"
+                        ? "bg-indigo-600 text-white"
+                        : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                    }`}
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" /> AI Box X-Ray
+                  </button>
+                )}
                 <button
                   onClick={() => setLeftTab("text")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium ${
                     leftTab === "text"
                       ? "bg-slate-900 text-white"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  <FileText className="h-3.5 w-3.5" /> Extracted Text / OCR
+                  <FileText className="h-3.5 w-3.5" /> OCR / Text
                 </button>
                 <button
                   onClick={() => setLeftTab("json")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium ${
                     leftTab === "json"
                       ? "bg-slate-900 text-white"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
-                  <Code2 className="h-3.5 w-3.5" /> Structured JSON
+                  <Code2 className="h-3.5 w-3.5" /> JSON
                 </button>
               </div>
 
               <div className="flex-1 overflow-auto p-4">
+                {leftTab === "xray" && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-block h-2.5 w-2.5 rounded-xs bg-indigo-500" />
+                        <span>Invoice ID / Date</span>
+                        <span className="inline-block h-2.5 w-2.5 rounded-xs bg-emerald-500 ml-1" />
+                        <span>Amounts</span>
+                        <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-500 ml-1" />
+                        <span>Text Blocks</span>
+                      </div>
+                      {xrayData && xrayData.total_pages > 1 && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            disabled={xrayPage <= 1}
+                            onClick={() => setXrayPage((p) => Math.max(1, p - 1))}
+                            className="rounded border px-2 py-0.5 disabled:opacity-40"
+                          >
+                            Prev
+                          </button>
+                          <span>
+                            Page {xrayPage}/{xrayData.total_pages}
+                          </span>
+                          <button
+                            disabled={xrayPage >= xrayData.total_pages}
+                            onClick={() => setXrayPage((p) => p + 1)}
+                            className="rounded border px-2 py-0.5 disabled:opacity-40"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {xrayLoading || !xrayData ? (
+                      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                        Rendering AI bounding-box vision overlay...
+                      </div>
+                    ) : (
+                      <div className="relative inline-block w-full overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`${API_BASE}${xrayData.image_url}`}
+                          alt="AI X-Ray Document Page"
+                          className="block w-full h-auto"
+                        />
+                        {xrayData.regions.map((reg, idx) => {
+                          const borderStyle =
+                            reg.tag === "INVOICE_ID" || reg.tag === "DATE"
+                              ? "border-indigo-600 bg-indigo-500/15"
+                              : reg.tag === "TOTAL_MONEY"
+                              ? "border-emerald-600 bg-emerald-500/15"
+                              : "border-amber-500/80 bg-amber-400/10";
+                          return (
+                            <div
+                              key={idx}
+                              title={`[${reg.tag}] ${reg.text} (${Math.round(
+                                reg.confidence * 100
+                              )}% conf)`}
+                              style={{
+                                left: `${reg.x_pct}%`,
+                                top: `${reg.y_pct}%`,
+                                width: `${reg.w_pct}%`,
+                                height: `${reg.h_pct}%`,
+                              }}
+                              className={`absolute border-2 ${borderStyle} transition hover:bg-indigo-600/30 cursor-crosshair`}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {leftTab === "preview" && (
                   <div className="flex h-full items-center justify-center rounded-xl border border-slate-200 bg-white overflow-hidden">
                     {detail.file_type === "pdf" ? (
@@ -368,6 +478,49 @@ export default function DocumentInspectorModal({
                   <p className="mt-1 text-xs text-rose-700">{detail.error_message}</p>
                 </div>
               )}
+
+              {/* Section 0: AI Financial Fraud & Anomaly Risk Score */}
+              {(() => {
+                const riskObj = (detail.structured_metadata?.risk_analysis ??
+                  null) as
+                  | {
+                      risk_score: number;
+                      risk_level: string;
+                      risk_factors: string[];
+                    }
+                  | null;
+                const rScore = riskObj?.risk_score ?? detail.risk_score ?? 0;
+                const rLevel = riskObj?.risk_level ?? detail.risk_level ?? "LOW";
+                const rFactors = riskObj?.risk_factors ?? [];
+                return (
+                  <div
+                    className={`rounded-xl border p-4 text-xs ${
+                      rLevel === "HIGH"
+                        ? "border-rose-300 bg-rose-50/90 text-rose-950"
+                        : rLevel === "MEDIUM"
+                        ? "border-amber-300 bg-amber-50/90 text-amber-950"
+                        : "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-bold">
+                        <ShieldAlert className="h-4 w-4" />
+                        AI Financial Fraud &amp; Anomaly Risk Assessment
+                      </span>
+                      <span className="rounded-full bg-white/80 px-2.5 py-0.5 font-mono font-bold shadow-2xs">
+                        {rLevel} RISK • {rScore}/100
+                      </span>
+                    </div>
+                    {rFactors.length > 0 && (
+                      <ul className="mt-2 space-y-1 opacity-90">
+                        {rFactors.map((f, idx) => (
+                          <li key={idx}>• {f}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Section 1: Validation Issues */}
               <div>
@@ -664,41 +817,63 @@ export default function DocumentInspectorModal({
                 </div>
               </div>
 
-              {/* Multi-record Spreadsheet summary if present */}
+              {/* Multi-record Spreadsheet / 1000-Page Batch Sub-Invoices Explorer */}
               {detail.invoice?.extra_records &&
                 detail.invoice.extra_records.length > 1 && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-                      Multi-Sheet / Batch Ledger Records Extracted (
-                      {detail.invoice.extra_records.length})
-                    </h4>
-                    <div className="mt-2 overflow-x-auto">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+                        Batch Sub-Invoices Explorer (
+                        {detail.invoice.extra_records.length} Records)
+                      </h4>
+                      <input
+                        value={subRecordFilter}
+                        onChange={(e) => setSubRecordFilter(e.target.value)}
+                        placeholder="Filter sub-invoices by # or vendor..."
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                      />
+                    </div>
+                    <div className="max-h-56 overflow-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="text-slate-500">
                           <tr>
-                            <th className="py-1 pr-3">Sheet</th>
+                            <th className="py-1 pr-3">Sheet / Page</th>
                             <th className="py-1 pr-3">Invoice #</th>
                             <th className="py-1 pr-3">Supplier</th>
                             <th className="py-1 pr-3">Total</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200/70">
-                          {detail.invoice.extra_records.map((r, idx) => (
-                            <tr key={idx}>
-                              <td className="py-1 pr-3 font-medium text-slate-700">
-                                {String(r.sheet_name ?? "-")}
-                              </td>
-                              <td className="py-1 pr-3 font-mono">
-                                {String(r.invoice_number ?? "-")}
-                              </td>
-                              <td className="py-1 pr-3">
-                                {String(r.supplier_name ?? "-")}
-                              </td>
-                              <td className="py-1 pr-3 font-semibold">
-                                {String(r.currency ?? "")} {String(r.total ?? "-")}
-                              </td>
-                            </tr>
-                          ))}
+                          {detail.invoice.extra_records
+                            .filter((r) => {
+                              if (!subRecordFilter.trim()) return true;
+                              const q = subRecordFilter.toLowerCase();
+                              return (
+                                String(r.invoice_number ?? "")
+                                  .toLowerCase()
+                                  .includes(q) ||
+                                String(r.supplier_name ?? "")
+                                  .toLowerCase()
+                                  .includes(q)
+                              );
+                            })
+                            .map((r, idx) => (
+                              <tr key={idx}>
+                                <td className="py-1 pr-3 font-medium text-slate-700">
+                                  {String(r.sheet_name ?? "Batch Page")}
+                                </td>
+                                <td className="py-1 pr-3 font-mono">
+                                  {String(r.invoice_number ?? "-")}
+                                </td>
+                                <td className="py-1 pr-3">
+                                  {String(r.supplier_name ?? "-")}
+                                </td>
+                                <td className="py-1 pr-3 font-semibold">
+                                  {String(r.currency ?? "")}{" "}
+                                  {String(r.total ?? "-")}
+                                </td>
+                              </tr>
+                            ))}
                         </tbody>
                       </table>
                     </div>

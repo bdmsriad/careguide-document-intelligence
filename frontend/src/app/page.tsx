@@ -25,6 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  API_BASE,
   askRagCopilotApi,
   BenchmarkMetrics,
   compareTwoDocumentsApi,
@@ -107,6 +108,7 @@ export default function DashboardPage() {
   // Executive Analytics & Benchmark state
   const [analytics, setAnalytics] = useState<ExecutiveAnalytics | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkMetrics | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -135,6 +137,24 @@ export default function DashboardPage() {
 
   useEffect(() => {
     refreshData();
+  }, [refreshData]);
+
+  // Real-time Server-Sent Events (SSE) push listener for zero-latency queue updates
+  useEffect(() => {
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(`${API_BASE}/api/documents/stream`);
+      es.onopen = () => setSseConnected(true);
+      es.addEventListener("queue_update", () => {
+        refreshData();
+      });
+      es.onerror = () => setSseConnected(false);
+    } catch {
+      setSseConnected(false);
+    }
+    return () => {
+      if (es) es.close();
+    };
   }, [refreshData]);
 
   useEffect(() => {
@@ -319,10 +339,15 @@ export default function DashboardPage() {
                   CareGuide Document Intelligence
                 </h1>
                 <span className="rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                  v2.0 Enterprise Pro
+                  v3.0 Enterprise AI
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200/70">
-                  <ShieldCheck className="h-3 w-3" /> Zero-Hallucination Guard
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      sseConnected ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                    }`}
+                  />
+                  {sseConnected ? "SSE Live Stream" : "Zero-Hallucination Guard"}
                 </span>
               </div>
               <p className="text-xs text-slate-500">
@@ -835,6 +860,18 @@ export default function DashboardPage() {
                                 <span className="block text-[10px] text-slate-400">
                                   Conf:{" "}
                                   {Math.round(doc.invoice.confidence_score * 100)}%
+                                  {" • "}
+                                  <span
+                                    className={
+                                      doc.risk_level === "HIGH"
+                                        ? "font-bold text-rose-600"
+                                        : doc.risk_level === "MEDIUM"
+                                        ? "font-semibold text-amber-600"
+                                        : "font-medium text-emerald-600"
+                                    }
+                                  >
+                                    Risk {doc.risk_score}/100
+                                  </span>
                                 </span>
                               </div>
                             ) : (

@@ -107,6 +107,8 @@ class DocumentSummaryOut(BaseModel):
     invoice: Optional[ExtractedInvoiceOut] = None
     issue_count: int = 0
     error_issue_count: int = 0
+    risk_score: int = 0
+    risk_level: str = "LOW"
 
 
 class DocumentDetailOut(DocumentSummaryOut):
@@ -277,3 +279,40 @@ class DeveloperKeyOut(BaseModel):
     last_used_at: Optional[datetime] = None
     created_at: datetime
     raw_secret: Optional[str] = None
+
+
+class BoundingBoxRegionOut(BaseModel):
+    x_pct: float
+    y_pct: float
+    w_pct: float
+    h_pct: float
+    text: str
+    confidence: float
+    tag: str  # INVOICE_ID | DATE | TOTAL_MONEY | TEXT
+
+
+class DocumentRegionsResponseOut(BaseModel):
+    document_id: str
+    page: int = 1
+    total_pages: int = 1
+    image_url: str
+    regions: List[BoundingBoxRegionOut] = Field(default_factory=list)
+
+
+class CreateWebhookRequest(BaseModel):
+    name: str
+    target_url: str
+    events: str = "document.completed,document.flagged,document.failed"
+
+
+class WebhookEndpointOut(BaseModel):
+    id: str
+    name: str
+    target_url: str
+    secret_token: str
+    events: str
+    is_active: bool
+    delivery_count: int
+    last_status_code: Optional[int] = None
+    last_triggered_at: Optional[datetime] = None
+    created_at: datetime

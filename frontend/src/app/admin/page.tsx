@@ -20,6 +20,7 @@ import {
   Sliders,
   Terminal,
   Trash2,
+  Webhook,
 } from "lucide-react";
 import {
   AdminConfigResponse,
@@ -30,7 +31,9 @@ import {
   API_BASE,
   BenchmarkMetrics,
   createDeveloperKeyApi,
+  createWebhookApi,
   deleteDeveloperKeyApi,
+  deleteWebhookApi,
   DeveloperKey,
   ExecutiveAnalytics,
   fetchAdminConfig,
@@ -38,14 +41,24 @@ import {
   fetchBenchmark,
   fetchDeveloperKeys,
   fetchGlobalAuditLogs,
+  fetchLoopbackWebhookEvents,
+  fetchWebhooksApi,
   GlobalAuditLog,
   revokeDeveloperKeyApi,
   SystemPolicy,
   testDeveloperApiKeyLive,
+  triggerTestWebhookApi,
   updateAdminPolicyApi,
+  WebhookEndpoint,
 } from "@/lib/api";
 
-type AdminTab = "engine" | "apikeys" | "policy" | "analytics" | "audit";
+type AdminTab =
+  | "apikeys"
+  | "webhooks"
+  | "engine"
+  | "policy"
+  | "analytics"
+  | "audit";
 
 const TOKEN_STORAGE_KEY = "cg_admin_token_v2";
 
@@ -95,6 +108,19 @@ export default function AdminDashboardPage() {
   const [benchmark, setBenchmark] = useState<BenchmarkMetrics | null>(null);
   const [auditLogs, setAuditLogs] = useState<GlobalAuditLog[]>([]);
 
+  // n8n / ERP Signed Webhooks state
+  const [webhooks, setWebhooks] = useState<WebhookEndpoint[]>([]);
+  const [whName, setWhName] = useState("n8n Healthcare Invoice Workflow");
+  const [whUrl, setWhUrl] = useState(
+    `${API_BASE}/api/webhooks/loopback-receiver`
+  );
+  const [whEvents, setWhEvents] = useState(
+    "document.completed,document.flagged,document.failed"
+  );
+  const [loopbackEvents, setLoopbackEvents] = useState<
+    Record<string, unknown>[]
+  >([]);
+
   const flash = (type: "ok" | "err", msg: string) => {
     setNotice({ type, msg });
     setTimeout(() => setNotice(null), 5000);
@@ -108,12 +134,14 @@ export default function AdminDashboardPage() {
   const loadAdminBundle = useCallback(
     async (activeToken: string) => {
       try {
-        const [cfg, keys, logs, an, bm] = await Promise.all([
+        const [cfg, keys, logs, an, bm, whs, lbe] = await Promise.all([
           fetchAdminConfig(activeToken),
           fetchDeveloperKeys(activeToken),
           fetchGlobalAuditLogs(activeToken),
           fetchAnalytics(),
           fetchBenchmark(),
+          fetchWebhooksApi(activeToken),
+          fetchLoopbackWebhookEvents(activeToken),
         ]);
         setConfig(cfg);
         setPolicyDraft(cfg.policy);
@@ -121,6 +149,8 @@ export default function AdminDashboardPage() {
         setAuditLogs(logs);
         setAnalytics(an);
         setBenchmark(bm);
+        setWebhooks(whs);
+        setLoopbackEvents(lbe);
       } catch {
         window.localStorage.removeItem(TOKEN_STORAGE_KEY);
         setToken(null);
@@ -401,7 +431,19 @@ export default function AdminDashboardPage() {
             }`}
           >
             <KeyRound className="h-4 w-4" />
-            Developer API Keys &amp; Gateway ({devKeys.length})
+            Developer API Keys ({devKeys.length})
+          </button>
+
+          <button
+            onClick={() => setTab("webhooks")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              tab === "webhooks"
+                ? "bg-slate-900 text-white"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+            }`}
+          >
+            <Webhook className="h-4 w-4" />
+            n8n / ERP Webhooks ({webhooks.length})
           </button>
 
           <button
@@ -632,6 +674,149 @@ curl -X GET "${API_BASE}/api/integration/invoices?verified_only=false" \\
                 </pre>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 1.5: n8n / ERP SIGNED WEBHOOKS ==================== */}
+        {tab === "webhooks" && (
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Register Outbound Signed Webhook (n8n, Make, QuickBooks, Slack)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Automatically pushes HMAC-SHA256 signed JSON events (
+                  <code className="font-mono">X-CareGuide-Signature</code>) whenever an invoice completes, gets flagged for manual review, or fails. Pre-filled with the built-in loopback receiver so you can test live in 1 click!
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <input
+                  value={whName}
+                  onChange={(e) => setWhName(e.target.value)}
+                  placeholder="Workflow Name (e.g. n8n Billing Sync)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-3"
+                />
+                <input
+                  value={whUrl}
+                  onChange={(e) => setWhUrl(e.target.value)}
+                  placeholder="https://n8n.company.com/webhook/..."
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs sm:col-span-5"
+                />
+                <input
+                  value={whEvents}
+                  onChange={(e) => setWhEvents(e.target.value)}
+                  placeholder="Events"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs sm:col-span-2"
+                />
+                <button
+                  onClick={async () => {
+                    try {
+                      await createWebhookApi(token, {
+                        name: whName,
+                        target_url: whUrl,
+                        events: whEvents,
+                      });
+                      await loadAdminBundle(token);
+                      flash("ok", "Registered HMAC-signed webhook endpoint!");
+                    } catch (e) {
+                      flash("err", (e as Error).message);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 sm:col-span-2"
+                >
+                  <Plus className="h-4 w-4" /> Add Webhook
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold text-slate-700">
+                Registered Automation Webhooks ({webhooks.length})
+              </div>
+              {webhooks.length === 0 ? (
+                <p className="p-8 text-center text-xs text-slate-500">
+                  No webhooks registered yet. Click &ldquo;Add Webhook&rdquo; above to create one.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-100 text-slate-500">
+                      <tr>
+                        <th className="px-5 py-2.5">Workflow Name</th>
+                        <th className="px-4 py-2.5">Target URL</th>
+                        <th className="px-4 py-2.5">HMAC Secret</th>
+                        <th className="px-4 py-2.5">Deliveries</th>
+                        <th className="px-5 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {webhooks.map((w) => (
+                        <tr key={w.id}>
+                          <td className="px-5 py-3 font-semibold text-slate-900">
+                            {w.name}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-[260px] truncate">
+                            {w.target_url}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
+                            {w.secret_token.slice(0, 14)}...
+                          </td>
+                          <td className="px-4 py-3 font-mono font-bold text-emerald-700">
+                            {w.delivery_count} sent{" "}
+                            {w.last_status_code
+                              ? `(HTTP ${w.last_status_code})`
+                              : ""}
+                          </td>
+                          <td className="px-5 py-3 text-right space-x-2">
+                            <button
+                              onClick={async () => {
+                                const res = await triggerTestWebhookApi(
+                                  token,
+                                  w.id
+                                );
+                                await loadAdminBundle(token);
+                                flash(
+                                  res.delivered ? "ok" : "err",
+                                  `Signed webhook ping sent (HTTP ${res.status_code}, sig=${res.signature.slice(
+                                    0,
+                                    18
+                                  )}...)`
+                                );
+                              }}
+                              className="rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              Send Signed Test Event
+                            </button>
+                            <button
+                              onClick={async () => {
+                                await deleteWebhookApi(token, w.id);
+                                loadAdminBundle(token);
+                              }}
+                              className="rounded-lg border border-slate-200 p-1 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 inline" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {loopbackEvents.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Recent Verified Loopback Webhook Deliveries ({loopbackEvents.length})
+                </h3>
+                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] text-emerald-300">
+                  {JSON.stringify(loopbackEvents, null, 2)}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 

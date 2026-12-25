@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import mimetypes
@@ -9,8 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -26,10 +27,12 @@ from app.models import (
 )
 from app.schemas import (
     ApiKeyConfigRequest,
+    BoundingBoxRegionOut,
     BulkActionRequest,
     CrossVerificationResponseOut,
     DashboardStatsOut,
     DocumentDetailOut,
+    DocumentRegionsResponseOut,
     DocumentStatusOut,
     DocumentSummaryOut,
     InvoiceExtractionSchema,
@@ -48,7 +51,11 @@ from app.services.analytics_and_rag import (
     load_benchmark_metrics,
 )
 from app.services.demo_generator import generate_demo_pack_files
-from app.services.document_processor import SUPPORTED_EXTENSIONS
+from app.services.document_processor import (
+    SUPPORTED_EXTENSIONS,
+    extract_visual_bounding_boxes,
+    render_document_page_png,
+)
 from app.services.search_engine import (
     build_invoice_summary_text,
     embed_texts,
@@ -58,6 +65,7 @@ from app.services.search_engine import (
 from app.services.validator import (
     build_cross_verification_report,
     compare_two_documents,
+    compute_fraud_and_anomaly_risk,
     validate_extracted_document,
 )
 from app.services.worker_queue import job_queue
@@ -362,6 +370,47 @@ def export_extracted_data(
     )
 
 
+@router.get("/documents/stream")
+async def stream_live_queue_events(request: Request):
+    """
+    Real-Time Server-Sent Events (SSE) endpoint pushing live processing queue & KPI updates
+    without polling overhead.
+    """
+    from app.database import SessionLocal
+
+    async def _event_generator():
+        last_fingerprint = ""
+        for _ in range(360):
+            if await request.is_disconnected():
+                break
+            db_s = SessionLocal()
+            try:
+                docs = db_s.query(Document).order_by(Document.created_at.desc()).limit(50).all()
+                active = sum(1 for d in docs if d.status in ("QUEUED", "PROCESSING"))
+                fingerprint = "|".join(f"{d.id}:{d.status}:{d.stage}:{d.progress_pct}:{d.needs_manual_review}" for d in docs)
+                if fingerprint != last_fingerprint:
+                    last_fingerprint = fingerprint
+                    payload = json.dumps(
+                        {
+                            "active_jobs": active,
+                            "total": len(docs),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
+                    yield f"event: queue_update\ndata: {payload}\n\n"
+                else:
+                    yield ": heartbeat\n\n"
+            finally:
+                db_s.close()
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
 @router.get("/documents/{document_id}/status", response_model=DocumentStatusOut)
 def get_document_status(document_id: str, db: Session = Depends(get_db)):
     doc = db.query(Document).filter(Document.id == document_id).first()
@@ -440,6 +489,58 @@ def download_or_preview_file(document_id: str, db: Session = Depends(get_db)):
         media_type=doc.mime_type,
         filename=doc.filename,
         content_disposition_type="inline",
+    )
+
+
+@router.get("/documents/{document_id}/page-image")
+def get_rendered_page_png(
+    document_id: str,
+    page: int = Query(default=1, ge=1, le=2000),
+    db: Session = Depends(get_db),
+):
+    """Render any PDF page or image/TIFF frame to PNG for the AI Bounding-Box X-Ray viewer."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    fpath = Path(doc.stored_path)
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="Stored document binary missing.")
+    png_bytes = render_document_page_png(fpath, doc.file_type, page_num=page)
+    return Response(content=png_bytes, media_type="image/png")
+
+
+@router.get("/documents/{document_id}/regions", response_model=DocumentRegionsResponseOut)
+def get_document_visual_regions(
+    document_id: str,
+    page: int = Query(default=1, ge=1, le=2000),
+    db: Session = Depends(get_db),
+):
+    """Return normalized (0..100%) OCR & layout bounding boxes for visual X-Ray highlighting."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    fpath = Path(doc.stored_path)
+    if not fpath.exists() or doc.file_type in ("xlsx", "xls", "csv"):
+        return DocumentRegionsResponseOut(
+            document_id=doc.id,
+            page=1,
+            total_pages=1,
+            image_url="",
+            regions=[],
+        )
+    cached_meta = {}
+    if doc.structured_metadata_json:
+        try:
+            cached_meta = json.loads(doc.structured_metadata_json)
+        except Exception:
+            pass
+    raw_regions, total_p = extract_visual_bounding_boxes(fpath, doc.file_type, page_num=page, cached_metadata=cached_meta)
+    return DocumentRegionsResponseOut(
+        document_id=doc.id,
+        page=page,
+        total_pages=total_p,
+        image_url=f"/api/documents/{doc.id}/page-image?page={page}",
+        regions=[BoundingBoxRegionOut(**r) for r in raw_regions],
     )
 
 
@@ -573,6 +674,16 @@ def submit_manual_corrections(
         doc.error_message = None
 
     doc.needs_manual_review = False if (payload.mark_reviewed and not still_has_errors) else still_has_errors
+
+    # Recompute AI Fraud & Anomaly Risk Score after manual human correction
+    active_issues = [i for i in new_issues if not i.resolved]
+    updated_risk = compute_fraud_and_anomaly_risk(db, doc, schema_for_val, active_issues)
+    try:
+        meta_obj = json.loads(doc.structured_metadata_json) if doc.structured_metadata_json else {}
+    except Exception:
+        meta_obj = {}
+    meta_obj["risk_analysis"] = updated_risk
+    doc.structured_metadata_json = json.dumps(meta_obj)
 
     # Refresh summary chunk vector embedding so corrected supplier/invoice number is immediately searchable
     summary_text = build_invoice_summary_text(doc, inv)

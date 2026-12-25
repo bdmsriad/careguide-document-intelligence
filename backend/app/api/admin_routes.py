@@ -13,15 +13,21 @@ from sqlalchemy.orm import Session
 
 from app.config import settings, update_runtime_api_keys
 from app.database import get_db
-from app.models import DeveloperApiKey, Document, ProcessingLog, SystemPolicy
+from app.models import DeveloperApiKey, Document, ProcessingLog, SystemPolicy, WebhookEndpoint
 from app.schemas import (
     AdminConfigResponse,
     AdminLoginRequest,
     AdminLoginResponse,
     ApiKeyConfigRequest,
     CreateDeveloperKeyRequest,
+    CreateWebhookRequest,
     DeveloperKeyOut,
     SystemPolicySchema,
+    WebhookEndpointOut,
+)
+from app.services.webhook_dispatcher import (
+    RECENT_LOOPBACK_DELIVERIES,
+    dispatch_single_webhook,
 )
 from app.services.worker_queue import job_queue
 
@@ -392,3 +398,113 @@ def external_integration_list_invoices(
         "count": len(items),
         "invoices": items,
     }
+
+
+# ==================== n8n / ERP SIGNED OUTBOUND WEBHOOKS ====================
+
+
+@admin_router.get("/admin/webhooks", response_model=List[WebhookEndpointOut])
+def list_webhooks(
+    _: str = Depends(require_admin_token),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(WebhookEndpoint).order_by(WebhookEndpoint.created_at.desc()).all()
+    return [
+        WebhookEndpointOut(
+            id=w.id,
+            name=w.name,
+            target_url=w.target_url,
+            secret_token=w.secret_token,
+            events=w.events,
+            is_active=w.is_active,
+            delivery_count=w.delivery_count,
+            last_status_code=w.last_status_code,
+            last_triggered_at=w.last_triggered_at,
+            created_at=w.created_at,
+        )
+        for w in rows
+    ]
+
+
+@admin_router.post("/admin/webhooks", response_model=WebhookEndpointOut, status_code=201)
+def create_webhook(
+    payload: CreateWebhookRequest,
+    _: str = Depends(require_admin_token),
+    db: Session = Depends(get_db),
+):
+    secret = f"whsec_{secrets.token_hex(16)}"
+    rec = WebhookEndpoint(
+        name=payload.name.strip() or "n8n Automation Webhook",
+        target_url=payload.target_url.strip(),
+        secret_token=secret,
+        events=payload.events.strip() or "document.completed,document.flagged,document.failed",
+        is_active=True,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return WebhookEndpointOut(
+        id=rec.id,
+        name=rec.name,
+        target_url=rec.target_url,
+        secret_token=rec.secret_token,
+        events=rec.events,
+        is_active=rec.is_active,
+        delivery_count=rec.delivery_count,
+        last_status_code=rec.last_status_code,
+        last_triggered_at=rec.last_triggered_at,
+        created_at=rec.created_at,
+    )
+
+
+@admin_router.delete("/admin/webhooks/{webhook_id}")
+def delete_webhook(
+    webhook_id: str,
+    _: str = Depends(require_admin_token),
+    db: Session = Depends(get_db),
+):
+    rec = db.query(WebhookEndpoint).filter(WebhookEndpoint.id == webhook_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Webhook endpoint not found.")
+    db.delete(rec)
+    db.commit()
+    return {"deleted": True, "id": webhook_id}
+
+
+@admin_router.post("/admin/webhooks/{webhook_id}/test")
+def trigger_test_webhook(
+    webhook_id: str,
+    _: str = Depends(require_admin_token),
+):
+    sample_payload = {
+        "event": "webhook.ping_test",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": "CareGuide Admin Control Center",
+        "sample_invoice": {
+            "invoice_number": "INV-WEBHOOK-TEST-001",
+            "supplier_name": "MedEquip Clinical Supplies LLC",
+            "total": 1404.00,
+            "currency": "USD",
+            "risk_level": "LOW",
+        },
+    }
+    return dispatch_single_webhook(webhook_id, sample_payload)
+
+
+@admin_router.get("/admin/webhooks/loopback-events")
+def get_loopback_webhook_events(_: str = Depends(require_admin_token)):
+    return list(RECENT_LOOPBACK_DELIVERIES)
+
+
+@admin_router.post("/webhooks/loopback-receiver")
+def builtin_loopback_webhook_receiver(payload: Dict[str, Any]):
+    """Built-in webhook sink allowing local demo testing of n8n/ERP signed webhooks without external tunnels."""
+    RECENT_LOOPBACK_DELIVERIES.appendleft(
+        {
+            "received_at": datetime.now(timezone.utc).isoformat(),
+            "webhook_name": "External HTTP Delivery",
+            "event": payload.get("event", "unknown"),
+            "payload": payload,
+        }
+    )
+    return {"received": True}

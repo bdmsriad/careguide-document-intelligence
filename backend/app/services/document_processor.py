@@ -233,6 +233,133 @@ def _format_ocr_boxes_into_rows(ocr_result: Optional[List[Any]]) -> Tuple[str, f
     return "\n".join(formatted_lines), avg_conf
 
 
+def _classify_region_tag(text: str) -> str:
+    low = text.lower()
+    if re.search(r"\b(?:inv[\-_# ]|invoice\s*(?:no|number|#)|rcp[\-_])\b", low) or re.search(r"\bINV-[A-Z0-9\-]+\b", text):
+        return "INVOICE_ID"
+    if re.search(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|date)\b", low):
+        return "DATE"
+    if re.search(r"(?:total|subtotal|tax|amount|[$€£৳]\s*\d|\b\d[\d,]*\.\d{2}\b)", low):
+        return "TOTAL_MONEY"
+    return "TEXT"
+
+
+def _normalize_ocr_boxes(ocr_result: Optional[List[Any]], width: int, height: int) -> List[Dict[str, Any]]:
+    if not ocr_result or width <= 0 or height <= 0:
+        return []
+    boxes: List[Dict[str, Any]] = []
+    for entry in ocr_result[:160]:
+        if not entry or len(entry) < 3:
+            continue
+        pts, txt, conf = entry[0], str(entry[1]).strip(), float(entry[2])
+        if not txt:
+            continue
+        xs = [float(p[0]) for p in pts]
+        ys = [float(p[1]) for p in pts]
+        x0, x1 = max(0.0, min(xs)), min(float(width), max(xs))
+        y0, y1 = max(0.0, min(ys)), min(float(height), max(ys))
+        boxes.append(
+            {
+                "x_pct": round((x0 / width) * 100.0, 2),
+                "y_pct": round((y0 / height) * 100.0, 2),
+                "w_pct": round(max(0.8, ((x1 - x0) / width) * 100.0), 2),
+                "h_pct": round(max(0.8, ((y1 - y0) / height) * 100.0), 2),
+                "text": txt,
+                "confidence": round(conf, 3),
+                "tag": _classify_region_tag(txt),
+            }
+        )
+    return boxes
+
+
+def render_document_page_png(file_path: Path, file_type: str, page_num: int = 1) -> bytes:
+    """Render any PDF page or image/TIFF frame to crisp PNG bytes for visual X-Ray overlay."""
+    if file_type == "pdf":
+        doc = fitz.open(str(file_path))
+        try:
+            idx = max(0, min(doc.page_count - 1, page_num - 1))
+            pix = doc.load_page(idx).get_pixmap(dpi=150, alpha=False)
+            return pix.tobytes("png")
+        finally:
+            doc.close()
+    elif file_type in ("jpg", "png", "tiff"):
+        img = Image.open(str(file_path))
+        try:
+            n_frames = getattr(img, "n_frames", 1) or 1
+            idx = max(0, min(n_frames - 1, page_num - 1))
+            img.seek(idx)
+            rgb = ImageOps.exif_transpose(img.copy()).convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            return buf.getvalue()
+        finally:
+            img.close()
+    raise DocumentProcessingError("UNSUPPORTED_FORMAT", "Visual X-Ray preview only applies to PDF and image files.")
+
+
+def extract_visual_bounding_boxes(
+    file_path: Path,
+    file_type: str,
+    page_num: int = 1,
+    cached_metadata: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Return normalized (0..100%) bounding-box regions and total page count for X-Ray Inspector."""
+    if cached_metadata and page_num == 1 and cached_metadata.get("visual_boxes"):
+        total_p = int(cached_metadata.get("frames") or cached_metadata.get("total_pages") or 1)
+        return cached_metadata["visual_boxes"], total_p
+
+    if file_type == "pdf":
+        doc = fitz.open(str(file_path))
+        try:
+            total_pages = doc.page_count
+            idx = max(0, min(total_pages - 1, page_num - 1))
+            page = doc.load_page(idx)
+            pw, ph = float(page.rect.width), float(page.rect.height)
+            blocks = page.get_text("blocks")
+            regions: List[Dict[str, Any]] = []
+            for b in blocks[:160]:
+                if len(b) >= 5 and b[6] == 0:
+                    x0, y0, x1, y1, txt = float(b[0]), float(b[1]), float(b[2]), float(b[3]), str(b[4]).strip()
+                    clean_txt = " ".join(txt.split())
+                    if not clean_txt:
+                        continue
+                    regions.append(
+                        {
+                            "x_pct": round((x0 / pw) * 100.0, 2),
+                            "y_pct": round((y0 / ph) * 100.0, 2),
+                            "w_pct": round(max(1.0, ((x1 - x0) / pw) * 100.0), 2),
+                            "h_pct": round(max(1.0, ((y1 - y0) / ph) * 100.0), 2),
+                            "text": clean_txt[:140],
+                            "confidence": 0.99,
+                            "tag": _classify_region_tag(clean_txt),
+                        }
+                    )
+            if regions:
+                return regions, total_pages
+            # Scanned PDF page fallback -> run RapidOCR on rendered pixmap
+            pix = page.get_pixmap(dpi=150, alpha=False)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+            res_ocr, _ = get_ocr_engine()(arr)
+            return _normalize_ocr_boxes(res_ocr, pix.width, pix.height), total_pages
+        finally:
+            doc.close()
+
+    if file_type in ("jpg", "png", "tiff"):
+        img = Image.open(str(file_path))
+        try:
+            n_frames = getattr(img, "n_frames", 1) or 1
+            idx = max(0, min(n_frames - 1, page_num - 1))
+            img.seek(idx)
+            rgb = ImageOps.exif_transpose(img.copy()).convert("RGB")
+            arr = np.array(rgb)
+            res_ocr, _ = get_ocr_engine()(arr)
+            return _normalize_ocr_boxes(res_ocr, arr.shape[1], arr.shape[0]), n_frames
+        finally:
+            img.close()
+
+    return [], 1
+
+
 def run_ocr_on_pil_image(pil_img: Image.Image) -> Tuple[str, float, float]:
     """Run quality assessment, enhancement, and RapidOCR; pick highest-quality transcript."""
     raw_np, enhanced_np, quality_score = assess_and_enhance_image(pil_img)
@@ -516,6 +643,17 @@ def _process_image(
                 "Image contained no recognizable text after adaptive enhancement and OCR.",
             )
 
+        # Cache visual OCR bounding boxes on raw frame 1 so X-Ray Inspector loads instantaneously
+        first_frame_boxes: List[Dict[str, Any]] = []
+        try:
+            img.seek(0)
+            f0_rgb = ImageOps.exif_transpose(img.copy()).convert("RGB")
+            f0_np = np.array(f0_rgb)
+            raw_ocr_0, _ = get_ocr_engine()(f0_np)
+            first_frame_boxes = _normalize_ocr_boxes(raw_ocr_0, f0_np.shape[1], f0_np.shape[0])
+        except Exception:
+            pass
+
         return ProcessedDocumentResult(
             file_type=file_type,
             extraction_mode="image_ocr",
@@ -529,6 +667,7 @@ def _process_image(
                 "ocr_confidence": avg_conf,
                 "image_quality_score": avg_qual,
                 "low_quality_enhanced": avg_qual < 0.65,
+                "visual_boxes": first_frame_boxes,
             },
         )
     finally:

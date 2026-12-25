@@ -480,6 +480,36 @@ def test_end_to_end_api_upload_search_corrections_cross_verify_and_reprocess():
         ext_denied = client.get("/api/integration/invoices", headers={"X-API-Key": raw_api_key})
         assert ext_denied.status_code == 403
 
+        # Verify v3.0 Visual X-Ray Bounding Boxes, Page PNG, Fraud Risk Score & HMAC-Signed Webhooks!
+        reg_res = client.get(f"/api/documents/{doc_ids[0]}/regions?page=1")
+        assert reg_res.status_code == 200
+        assert len(reg_res.json()["regions"]) > 0
+
+        png_res = client.get(f"/api/documents/{doc_ids[0]}/page-image?page=1")
+        assert png_res.status_code == 200
+        assert png_res.headers["content-type"] == "image/png"
+
+        doc_detail_v3 = client.get(f"/api/documents/{doc_ids[0]}").json()
+        assert "risk_score" in doc_detail_v3
+        assert doc_detail_v3["risk_level"] in ("LOW", "MEDIUM", "HIGH")
+
+        wh_res = client.post(
+            "/api/admin/webhooks",
+            headers=admin_headers,
+            json={
+                "name": "n8n Test Hook",
+                "target_url": "http://127.0.0.1:8000/api/webhooks/loopback-receiver",
+                "events": "document.completed,document.flagged",
+            },
+        )
+        assert wh_res.status_code == 201
+        wh_id = wh_res.json()["id"]
+
+        ping_res = client.post(f"/api/admin/webhooks/{wh_id}/test", headers=admin_headers)
+        assert ping_res.status_code == 200
+        assert ping_res.json()["delivered"] is True
+        assert ping_res.json()["signature"].startswith("sha256=")
+
         # Verify Failed-Job Reprocessing endpoint increments retry_count and re-runs cleanly
         reproc_res = client.post(f"/api/documents/{doc_ids[2]}/reprocess")
         assert reproc_res.status_code == 202
