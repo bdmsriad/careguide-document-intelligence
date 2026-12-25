@@ -205,6 +205,48 @@ export interface RagCopilotResponse {
   citations: RagCitation[];
 }
 
+export interface SystemPolicy {
+  gemini_model: string;
+  enable_multimodal_vision: boolean;
+  min_confidence_threshold: number;
+  math_tolerance: number;
+  max_upload_size_mb: number;
+  require_customer_name: boolean;
+}
+
+export interface AdminConfigResponse {
+  policy: SystemPolicy;
+  gemini_configured: boolean;
+  gemini_key_masked: string | null;
+  groq_configured: boolean;
+  groq_key_masked: string | null;
+  worker_concurrency: number;
+  database_backend: string;
+}
+
+export interface DeveloperKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string;
+  is_active: boolean;
+  usage_count: number;
+  last_used_at: string | null;
+  created_at: string;
+  raw_secret?: string | null;
+}
+
+export interface GlobalAuditLog {
+  id: string;
+  document_id: string;
+  filename: string;
+  stage: string;
+  status: string;
+  message: string;
+  duration_ms: number | null;
+  created_at: string;
+}
+
 export async function fetchStats(): Promise<DashboardStats> {
   const res = await fetch(`${API_BASE}/api/stats`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch stats");
@@ -410,5 +452,169 @@ export async function runBulkActionApi(
     body: JSON.stringify({ document_ids: documentIds, action }),
   });
   if (!res.ok) throw new Error("Bulk action failed");
+  return res.json();
+}
+
+// ==================== ADMIN DASHBOARD & DEVELOPER API MANAGEMENT ====================
+
+export async function adminLoginApi(
+  email: string,
+  password: string
+): Promise<{ token: string; admin_email: string; expires_in_hours: number }> {
+  const res = await fetch(`${API_BASE}/api/admin/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Admin login failed");
+  }
+  return res.json();
+}
+
+export async function fetchAdminConfig(
+  token: string
+): Promise<AdminConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/admin/config`, {
+    headers: { "X-Admin-Token": token },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Unauthorized or failed loading admin config");
+  return res.json();
+}
+
+export async function updateAdminPolicyApi(
+  token: string,
+  policy: SystemPolicy
+): Promise<AdminConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/admin/config`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify(policy),
+  });
+  if (!res.ok) throw new Error("Failed saving system policy");
+  return res.json();
+}
+
+export async function adminSaveLlmKeysApi(
+  token: string,
+  payload: { gemini_api_key?: string; groq_api_key?: string }
+): Promise<{
+  updated: boolean;
+  gemini_configured: boolean;
+  gemini_key_masked: string | null;
+  groq_configured: boolean;
+  groq_key_masked: string | null;
+}> {
+  const res = await fetch(`${API_BASE}/api/admin/llm-keys`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error("Failed updating LLM credentials");
+  return res.json();
+}
+
+export async function fetchDeveloperKeys(
+  token: string
+): Promise<DeveloperKey[]> {
+  const res = await fetch(`${API_BASE}/api/admin/api-keys`, {
+    headers: { "X-Admin-Token": token },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed loading developer API keys");
+  return res.json();
+}
+
+export async function createDeveloperKeyApi(
+  token: string,
+  name: string,
+  scopes: string
+): Promise<DeveloperKey> {
+  const res = await fetch(`${API_BASE}/api/admin/api-keys`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": token,
+    },
+    body: JSON.stringify({ name, scopes }),
+  });
+  if (!res.ok) throw new Error("Failed generating API key");
+  return res.json();
+}
+
+export async function revokeDeveloperKeyApi(
+  token: string,
+  keyId: string
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/admin/api-keys/${keyId}/revoke`, {
+    method: "POST",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed revoking API key");
+}
+
+export async function deleteDeveloperKeyApi(
+  token: string,
+  keyId: string
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/admin/api-keys/${keyId}`, {
+    method: "DELETE",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed deleting API key");
+}
+
+export async function testDeveloperApiKeyLive(
+  rawApiKey: string
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`${API_BASE}/api/integration/invoices?limit=5`, {
+    headers: { "X-API-Key": rawApiKey },
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(String(data.detail || `HTTP ${res.status}`));
+  }
+  return data;
+}
+
+export async function fetchGlobalAuditLogs(
+  token: string
+): Promise<GlobalAuditLog[]> {
+  const res = await fetch(`${API_BASE}/api/admin/audit-logs?limit=80`, {
+    headers: { "X-Admin-Token": token },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed loading audit logs");
+  return res.json();
+}
+
+export async function adminRetryFailedApi(
+  token: string
+): Promise<{ requeued_count: number }> {
+  const res = await fetch(`${API_BASE}/api/admin/maintenance/retry-failed`, {
+    method: "POST",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed requeuing jobs");
+  return res.json();
+}
+
+export async function adminPurgeAllApi(
+  token: string
+): Promise<{ purged_documents: number }> {
+  const res = await fetch(`${API_BASE}/api/admin/maintenance/purge-all`, {
+    method: "POST",
+    headers: { "X-Admin-Token": token },
+  });
+  if (!res.ok) throw new Error("Failed purging workspace");
   return res.json();
 }

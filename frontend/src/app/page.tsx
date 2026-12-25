@@ -1,23 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
   Bot,
   CheckCircle2,
-  Cpu,
   Download,
   FileSpreadsheet,
   FileText,
   GitCompare,
-  KeyRound,
   Layers,
   Loader2,
   RefreshCw,
   Search,
   Send,
+  Shield,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -28,7 +28,6 @@ import {
   askRagCopilotApi,
   BenchmarkMetrics,
   compareTwoDocumentsApi,
-  configureApiKeys,
   CrossVerificationResponse,
   DashboardStats,
   deleteDocument,
@@ -108,12 +107,6 @@ export default function DashboardPage() {
   // Executive Analytics & Benchmark state
   const [analytics, setAnalytics] = useState<ExecutiveAnalytics | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkMetrics | null>(null);
-
-  // API Key modal state
-  const [showKeyModal, setShowKeyModal] = useState(false);
-  const [geminiKeyInput, setGeminiKeyInput] = useState("");
-  const [groqKeyInput, setGroqKeyInput] = useState("");
-  const [savingKeys, setSavingKeys] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -271,28 +264,6 @@ export default function DashboardPage() {
     }
   };
 
-  const handleSaveKeys = async () => {
-    setSavingKeys(true);
-    try {
-      await configureApiKeys({
-        gemini_api_key: geminiKeyInput.trim() || undefined,
-        groq_api_key: groqKeyInput.trim() || undefined,
-      });
-      setShowKeyModal(false);
-      setGeminiKeyInput("");
-      setGroqKeyInput("");
-      showNotice(
-        "ok",
-        "LLM API key persisted to .env! Multimodal Vision + Gemini RAG activated."
-      );
-      await refreshData();
-    } catch (e) {
-      showNotice("err", (e as Error).message);
-    } finally {
-      setSavingKeys(false);
-    }
-  };
-
   const filteredDocuments = documents.filter((d) => {
     if (docFilter === "REVIEW")
       return d.needs_manual_review && d.status === "COMPLETED";
@@ -373,19 +344,23 @@ export default function DashboardPage() {
             >
               <Download className="h-3.5 w-3.5" /> JSON
             </a>
-            <button
-              onClick={() => setShowKeyModal(true)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
                 stats?.llm_configured
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-slate-200 bg-slate-50 text-slate-600"
               }`}
             >
-              <KeyRound className="h-3.5 w-3.5" />
-              {stats?.llm_configured
-                ? `LLM Active: ${stats.llm_provider}`
-                : "Configure Free Gemini API Key"}
-            </button>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Engine: {stats?.llm_provider || "Managed by Admin"}
+            </span>
+
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              <Shield className="h-3.5 w-3.5" /> Admin Dashboard →
+            </Link>
 
             <button
               onClick={handleLoadDemo}
@@ -1767,84 +1742,6 @@ export default function DashboardPage() {
           onClose={() => setSelectedDocId(null)}
           onUpdated={refreshData}
         />
-      )}
-
-      {/* Free LLM API Key Configuration Modal */}
-      {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Cpu className="h-5 w-5 text-indigo-600" />
-                <h3 className="text-base font-bold text-slate-900">
-                  Multimodal LLM &amp; RAG Configuration
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowKeyModal(false)}
-                className="text-sm text-slate-400 hover:text-slate-700"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">
-              Paste your free <strong>Google Gemini API Key</strong> (from{" "}
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="text-indigo-600 underline"
-              >
-                aistudio.google.com/apikey
-              </a>
-              ) to activate <strong>Gemini 2.5 Flash Multimodal Vision + OCR Fusion</strong>, cloud vector embeddings, and generative RAG Copilot answers.
-            </p>
-
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Google Gemini API Key (Recommended Free Tier)
-                </label>
-                <input
-                  type="password"
-                  value={geminiKeyInput}
-                  onChange={(e) => setGeminiKeyInput(e.target.value)}
-                  placeholder="AIzaSy..."
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Optional Groq Free API Key (Fallback Llama-3.3-70B)
-                </label>
-                <input
-                  type="password"
-                  value={groqKeyInput}
-                  onChange={(e) => setGroqKeyInput(e.target.value)}
-                  placeholder="gsk_..."
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                onClick={() => setShowKeyModal(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveKeys}
-                disabled={savingKeys}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {savingKeys ? "Saving..." : "Save & Activate"}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

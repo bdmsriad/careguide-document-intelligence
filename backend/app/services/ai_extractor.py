@@ -31,6 +31,7 @@ CRITICAL ZERO-HALLUCINATION RULES:
 def extract_invoice_information(
     processed: ProcessedDocumentResult,
     source_file_path: Optional[Path] = None,
+    enable_vision: bool = True,
 ) -> Tuple[InvoiceExtractionSchema, str, List[Dict[str, Any]]]:
     """
     Task 2 entry point: returns (InvoiceExtractionSchema, extraction_method, extra_records).
@@ -62,7 +63,7 @@ def extract_invoice_information(
         try:
             extracted, used_vision = _extract_with_gemini(
                 llm_context,
-                source_file_path=source_file_path,
+                source_file_path=source_file_path if enable_vision else None,
                 file_type=processed.file_type,
             )
             grounded = _verify_grounding(extracted, raw_text)

@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.models import Document, ExtractedInvoice, ValidationIssue
+from app.models import Document, ExtractedInvoice, SystemPolicy, ValidationIssue
 from app.schemas import (
     CrossVerificationItemOut,
     CrossVerificationResponseOut,
@@ -44,6 +44,19 @@ def validate_extracted_document(
     """
     drafts: List[ValidationDraft] = []
 
+    # Load active Admin policy (falls back gracefully if table not yet seeded)
+    tol = 0.06
+    min_conf = 0.70
+    req_customer = False
+    try:
+        policy = db.query(SystemPolicy).filter(SystemPolicy.id == "default").first()
+        if policy:
+            tol = float(policy.math_tolerance)
+            min_conf = float(policy.min_confidence_threshold)
+            req_customer = bool(policy.require_customer_name)
+    except Exception:
+        pass
+
     # 1. Missing required & recommended fields
     required_fields = [
         ("invoice_number", "Invoice Number"),
@@ -52,6 +65,9 @@ def validate_extracted_document(
         ("total", "Total Amount"),
         ("currency", "Currency"),
     ]
+    if req_customer:
+        required_fields.append(("customer_name", "Customer Name"))
+
     for attr, label in required_fields:
         val = getattr(extraction, attr)
         if val is None or (isinstance(val, str) and not val.strip()):
@@ -66,7 +82,11 @@ def validate_extracted_document(
                 )
             )
 
-    for attr, label in [("customer_name", "Customer Name"), ("subtotal", "Subtotal")]:
+    optional_fields = [("subtotal", "Subtotal")]
+    if not req_customer:
+        optional_fields.insert(0, ("customer_name", "Customer Name"))
+
+    for attr, label in optional_fields:
         val = getattr(extraction, attr)
         if val is None or (isinstance(val, str) and not val.strip()):
             drafts.append(
@@ -158,7 +178,7 @@ def validate_extracted_document(
 
     if priced_items_count > 0:
         line_sum = round(line_sum, 2)
-        if extraction.subtotal is not None and abs(line_sum - extraction.subtotal) > 0.06:
+        if extraction.subtotal is not None and abs(line_sum - extraction.subtotal) > tol:
             drafts.append(
                 ValidationDraft(
                     rule_code="LINE_ITEMS_SUBTOTAL_MISMATCH",
@@ -174,7 +194,7 @@ def validate_extracted_document(
                 )
             )
         elif extraction.subtotal is None and (extraction.tax in (None, 0.0)) and extraction.total is not None:
-            if abs(line_sum - extraction.total) > 0.06:
+            if abs(line_sum - extraction.total) > tol:
                 drafts.append(
                     ValidationDraft(
                         rule_code="LINE_ITEMS_SUBTOTAL_MISMATCH",
@@ -192,7 +212,7 @@ def validate_extracted_document(
     if extraction.subtotal is not None and extraction.total is not None:
         tax_val = extraction.tax if extraction.tax is not None else 0.0
         expected_total = round(extraction.subtotal + tax_val, 2)
-        if abs(expected_total - extraction.total) > 0.06:
+        if abs(expected_total - extraction.total) > tol:
             drafts.append(
                 ValidationDraft(
                     rule_code="TOTAL_CALCULATION_MISMATCH",
@@ -239,7 +259,7 @@ def validate_extracted_document(
         )
 
     has_error = any(d.severity == "ERROR" for d in drafts)
-    low_conf = extraction.confidence_score < 0.70 or (
+    low_conf = extraction.confidence_score < min_conf or (
         document.ocr_confidence is not None and document.ocr_confidence < 0.75
     )
     needs_review = has_error or low_conf

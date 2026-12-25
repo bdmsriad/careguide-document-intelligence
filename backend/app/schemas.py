@@ -230,3 +230,50 @@ class RagQuestionRequest(BaseModel):
 class BulkActionRequest(BaseModel):
     document_ids: List[str]
     action: str  # reprocess | delete | approve_clean
+
+
+class AdminLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AdminLoginResponse(BaseModel):
+    token: str
+    admin_email: str
+    expires_in_hours: int = 24
+
+
+class SystemPolicySchema(BaseModel):
+    gemini_model: str = "gemini-2.5-flash"
+    enable_multimodal_vision: bool = True
+    min_confidence_threshold: float = Field(default=0.72, ge=0.1, le=0.99)
+    math_tolerance: float = Field(default=0.06, ge=0.0, le=10.0)
+    max_upload_size_mb: int = Field(default=100, ge=1, le=500)
+    require_customer_name: bool = False
+
+
+class AdminConfigResponse(BaseModel):
+    policy: SystemPolicySchema
+    gemini_configured: bool
+    gemini_key_masked: Optional[str] = None
+    groq_configured: bool
+    groq_key_masked: Optional[str] = None
+    worker_concurrency: int
+    database_backend: str
+
+
+class CreateDeveloperKeyRequest(BaseModel):
+    name: str
+    scopes: str = "documents:read,documents:write,search:read,export:read"
+
+
+class DeveloperKeyOut(BaseModel):
+    id: str
+    name: str
+    key_prefix: str
+    scopes: str
+    is_active: bool
+    usage_count: int
+    last_used_at: Optional[datetime] = None
+    created_at: datetime
+    raw_secret: Optional[str] = None

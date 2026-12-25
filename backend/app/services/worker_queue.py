@@ -18,6 +18,7 @@ from app.models import (
     ExtractedInvoice,
     InvoiceLineItem,
     ProcessingLog,
+    SystemPolicy,
 )
 from app.services.ai_extractor import extract_invoice_information
 from app.services.document_processor import DocumentProcessingError, process_document_file
@@ -195,8 +196,14 @@ def process_document_pipeline(document_id: str) -> None:
         db.commit()
 
         stage2_start = time.perf_counter()
+        policy_row = db.query(SystemPolicy).filter(SystemPolicy.id == "default").first()
+        vision_on = bool(policy_row.enable_multimodal_vision) if policy_row else True
+        if policy_row and policy_row.gemini_model:
+            settings.gemini_model = policy_row.gemini_model
         extraction, method_used, extra_records = extract_invoice_information(
-            processed, source_file_path=Path(doc.stored_path)
+            processed,
+            source_file_path=Path(doc.stored_path),
+            enable_vision=vision_on,
         )
         stage2_ms = (time.perf_counter() - stage2_start) * 1000.0
 

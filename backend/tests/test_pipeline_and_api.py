@@ -430,6 +430,56 @@ def test_end_to_end_api_upload_search_corrections_cross_verify_and_reprocess():
         assert bulk_res.status_code == 200
         assert bulk_res.json()["affected_count"] == 1
 
+        # Verify Admin Console Auth, Policy Control, Developer API Key Provisioning & X-API-Key Gateway!
+        unauth = client.get("/api/admin/config")
+        assert unauth.status_code == 401
+
+        login_res = client.post(
+            "/api/admin/login",
+            json={"email": "admin@careguidebd.com", "password": "admin123"},
+        )
+        assert login_res.status_code == 200
+        admin_token = login_res.json()["token"]
+        admin_headers = {"X-Admin-Token": admin_token}
+
+        cfg_res = client.put(
+            "/api/admin/config",
+            headers=admin_headers,
+            json={
+                "gemini_model": "gemini-2.5-flash",
+                "enable_multimodal_vision": True,
+                "min_confidence_threshold": 0.75,
+                "math_tolerance": 0.05,
+                "max_upload_size_mb": 100,
+                "require_customer_name": True,
+            },
+        )
+        assert cfg_res.status_code == 200
+        assert cfg_res.json()["policy"]["require_customer_name"] is True
+
+        # Admin issues a cg_live_... API key for external ERP integration
+        key_res = client.post(
+            "/api/admin/api-keys",
+            headers=admin_headers,
+            json={"name": "QuickBooks Test Client", "scopes": "documents:read"},
+        )
+        assert key_res.status_code == 201
+        raw_api_key = key_res.json()["raw_secret"]
+        key_id = key_res.json()["id"]
+        assert raw_api_key.startswith("cg_live_")
+
+        # External client queries /api/integration/invoices using X-API-Key
+        ext_ok = client.get("/api/integration/invoices", headers={"X-API-Key": raw_api_key})
+        assert ext_ok.status_code == 200
+        assert ext_ok.json()["authenticated_client"] == "QuickBooks Test Client"
+        assert ext_ok.json()["key_usage_count"] == 1
+
+        # Admin revokes the key -> subsequent external call rejected with 403
+        rev_res = client.post(f"/api/admin/api-keys/{key_id}/revoke", headers=admin_headers)
+        assert rev_res.status_code == 200
+        ext_denied = client.get("/api/integration/invoices", headers={"X-API-Key": raw_api_key})
+        assert ext_denied.status_code == 403
+
         # Verify Failed-Job Reprocessing endpoint increments retry_count and re-runs cleanly
         reproc_res = client.post(f"/api/documents/{doc_ids[2]}/reprocess")
         assert reproc_res.status_code == 202

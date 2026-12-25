@@ -181,4 +181,39 @@ class ProcessingLog(Base):
     document: Mapped["Document"] = relationship("Document", back_populates="logs")
 
 
+class SystemPolicy(Base):
+    """Admin-controlled runtime policy governing AI extraction, OCR vision fusion, and validation rules."""
+
+    __tablename__ = "system_policies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default="default")
+    gemini_model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-flash")
+    enable_multimodal_vision: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    min_confidence_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=0.72)
+    math_tolerance: Mapped[float] = mapped_column(Float, nullable=False, default=0.06)
+    max_upload_size_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    require_customer_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class DeveloperApiKey(Base):
+    """Admin-issued REST API keys (cg_live_...) for external ERP / client integrations."""
+
+    __tablename__ = "developer_api_keys"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    scopes: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="documents:read,documents:write,search:read,export:read",
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    usage_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 Index("ix_invoice_num_supplier", ExtractedInvoice.invoice_number, ExtractedInvoice.supplier_name)

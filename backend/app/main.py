@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.admin_routes import admin_router
 from app.api.routes import router as api_router
 from app.config import settings
 from app.database import init_db
@@ -69,6 +70,7 @@ async def security_and_rate_limit_middleware(request: Request, call_next):
 
 
 app.include_router(api_router)
+app.include_router(admin_router)
 
 
 @app.get("/")

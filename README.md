@@ -63,7 +63,9 @@ Double-click **`start.bat`** in the project root (or run in PowerShell):
 ```powershell
 .\start.bat
 ```
-- **Web Dashboard:** http://localhost:3000
+- **Operations User Frontend:** http://localhost:3000
+- **Admin Control Panel (API Provisioning, LLM Keys & Policies):** http://localhost:3000/admin  
+  *(Default Reviewer Demo Credentials: `admin@careguidebd.com` / `admin123` — or click **1-Click Reviewer Demo Admin Sign-In**)*
 - **REST API & Swagger UI:** http://localhost:8000/docs
 
 ### Option B — Manual CLI Setup (Windows / macOS / Linux)

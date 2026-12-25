@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     worker_concurrency: int = 3
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    admin_email: str = "admin@careguidebd.com"
+    admin_password: str = "admin123"
+    admin_secret_salt: str = "careguide-doc-intel-hmac-v2"
+
     model_config = SettingsConfigDict(
         env_file=(str(ROOT_DIR / ".env"), str(BASE_DIR / ".env")),
         env_file_encoding="utf-8",
