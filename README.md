@@ -1,10 +1,13 @@
 # CareGuide AI-Powered Document Intelligence System
 
 [![CareGuide Document Intelligence CI](https://github.com/bdmsriad/careguide-document-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/bdmsriad/careguide-document-intelligence/actions/workflows/ci.yml)
+[![Watch 1080p Walkthrough](https://img.shields.io/badge/%E2%96%B6_Live_1080p_Walkthrough-Watch_Now-6366F1)](https://bdmsriad.github.io/careguide-document-intelligence/)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Async_REST-009688?logo=fastapi&logoColor=white)
 ![Next.js 15](https://img.shields.io/badge/Next.js-15_TypeScript-000000?logo=next.js&logoColor=white)
 ![Accuracy](https://img.shields.io/badge/Benchmark_Accuracy-99.38%25-10B981)
+
+> **🎬 Recorded Application Walkthrough (Deliverable #8):** [**Watch Interactive 1080p Video Showcase →**](https://bdmsriad.github.io/careguide-document-intelligence/) | [**Download MP4 from Release v3.0.0 →**](https://github.com/bdmsriad/careguide-document-intelligence/releases/tag/v3.0.0)
 
 An enterprise-grade, full-stack **Document Intelligence Platform** built to automate high-volume financial and healthcare back-office document workflows—extracting structured invoice data across digital & 1,000-page PDFs, scanned/degraded images (`JPG`, `PNG`, multi-frame `TIFF`), and multi-sheet spreadsheets (`XLSX`, `XLS`, `CSV`), enforcing financial & cross-document validation (`PDF ↔ Excel` and `PDF ↔ PDF`), and indexing documents for hybrid keyword and semantic vector search.
 
